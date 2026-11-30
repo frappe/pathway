@@ -193,9 +193,10 @@ func (b *built) reload() {
 func (b *built) applyScalars(next config.Resolved) {
 	b.level.Set(next.LogLevel)
 	b.proxy.Reconfigure(proxy.Options{
-		ReadTimeout:    next.UpstreamReadTimeout,
-		VerifyUpstream: next.UpstreamTLSVerify,
-		StreamTimeline: next.StreamTimeline,
+		ReadTimeout:      next.UpstreamReadTimeout,
+		KeepaliveTimeout: next.UpstreamKeepaliveTimeout,
+		VerifyUpstream:   next.UpstreamTLSVerify,
+		StreamTimeline:   next.StreamTimeline,
 	})
 }
 

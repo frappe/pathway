@@ -80,6 +80,8 @@ type Options struct {
 	// A client that takes none of that body is given the same wait before the upstream is let go.
 	ReadTimeout time.Duration
 	DialTimeout time.Duration
+	// KeepaliveTimeout is how long an unused upstream connection stays in the pool.
+	KeepaliveTimeout time.Duration
 	// VerifyUpstream turns on certificate verification for engine and ingress hops. Per target here,
 	// so it is a fleet default rather than the ceiling nginx's per-location directive imposed.
 	// It does not reach an external hop, which always verifies.
@@ -101,6 +103,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = 10 * time.Second
+	}
+	if o.KeepaliveTimeout <= 0 {
+		o.KeepaliveTimeout = 300 * time.Second
 	}
 	if o.PingAfter <= 0 {
 		o.PingAfter = 15 * time.Second
@@ -367,7 +372,7 @@ func (p *Proxy) transportFor(base *url.URL, external bool) http.RoundTripper {
 		DialContext:           (&net.Dialer{Timeout: opts.DialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: opts.ReadTimeout,
-		IdleConnTimeout:       90 * time.Second,
+		IdleConnTimeout:       opts.KeepaliveTimeout,
 		MaxIdleConnsPerHost:   64,
 		// Streaming responses must not be buffered on the way in either.
 		DisableCompression: true,

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -84,6 +85,19 @@ func TestOneHostGetsATransportPerVerificationSetting(t *testing.T) {
 	}
 	if outcome := forward(p, engine.URL, true); outcome.Status != 0 {
 		t.Errorf("external hop reused the unverified pool and returned %d", outcome.Status)
+	}
+}
+
+// A reload that moves the keepalive must reach the transports dialled after it.
+func TestTheKeepaliveTimeoutReachesTheTransport(t *testing.T) {
+	base, _ := url.Parse("https://engine.internal")
+	p := New(Options{}, quiet())
+	if got := p.transportFor(base, false).(*http.Transport).IdleConnTimeout; got != 300*time.Second {
+		t.Errorf("default idle close = %v, want 300s", got)
+	}
+	p.Reconfigure(Options{KeepaliveTimeout: 10 * time.Minute})
+	if got := p.transportFor(base, false).(*http.Transport).IdleConnTimeout; got != 10*time.Minute {
+		t.Errorf("idle close after a reconfigure = %v, want 10m", got)
 	}
 }
 
