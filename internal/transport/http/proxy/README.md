@@ -3,7 +3,8 @@
 ## Upstream connections
 
 Kept open and reused. `proxy.Proxy` holds one `http.Transport` per target host and verification
-setting, with Go's keep-alive: up to 64 idle connections per host, each closed after 90s unused.
+setting, with Go's keep-alive: up to 64 idle connections per host, each closed after
+`upstream_keepalive_timeout` (300s) unused.
 `ForceAttemptHTTP2` is on, so a target that offers h2 — OpenAI, Anthropic and Baseten all do —
 carries its concurrent requests as streams on one connection, whichever of the vendor's keys each
 one dials with: the key is a header, not a connection. An HTTP/1.1 target takes one connection per
@@ -12,11 +13,11 @@ request in flight, out of the same pool.
 A dial and a TLS handshake are paid only by the first request to a host after:
 
 - a start or a binary upgrade;
-- 90s with no traffic to that host;
+- `upstream_keepalive_timeout` with no traffic to that host;
 - a SIGUSR1 that changed any tunable, because `Reconfigure` drops the whole pool.
 
-Each of those is a full handshake: no TLS session cache is set. Neither number is a tunable; both
-are set in `proxy.transportFor`.
+Each of those is a full handshake: no TLS session cache is set. The pool size is not a tunable; it
+is set in `proxy.transportFor`.
 
 Each hop's events — connect, TLS handshake, request written, first response byte, body done — are
 stamped off `net/http/httptrace` into `Outcome.Hop` and reach the access line as `hop`, with the whole
@@ -35,7 +36,7 @@ An HTTP/2 connection that has delivered nothing for 15s is pinged, and closed if
 within another 90s (`PingAfter` and `PingTimeout` in `proxy.Options`). A quiet one that answers is
 pinged again every 15s; one that does not gets the single ping, which TCP keeps retransmitting, so
 a blip shorter than 90s costs nothing. That is what finds a connection that died without a FIN:
-under traffic it is never idle, so the 90s idle close never reaches it.
+under traffic it is never idle, so the idle close never reaches it.
 
 ## Streaming
 
@@ -78,7 +79,7 @@ document cannot be repaired this way and is still just dropped.
   that request leaves our network carrying a vendor's own API key. The transport pool is keyed on
   the setting as well as the host, so the two can never share a connection.
 - **The HTTP/2 ping is what stops a dead upstream connection eating requests.** One that dies
-  quietly (no FIN, no RST) keeps taking new requests for as long as traffic keeps it busy: the 90s
+  quietly (no FIN, no RST) keeps taking new requests for as long as traffic keeps it busy: the
   idle close only runs on a connection with no request on it. Without the ping each request hangs
   until `upstream_read_timeout`, and the connection goes only when the kernel gives up
   retransmitting (about 15 minutes at Linux defaults). It is set through `Transport.HTTP2`, which

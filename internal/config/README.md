@@ -36,6 +36,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
   "max_body_bytes": 33554432,
   "upstream_read_timeout": "600s",
   "upstream_tls_verify": false,
+  "upstream_keepalive_timeout": "300s",
   "drain_timeout": "630s",
   "lame_duck": "5s",
   "upgrade_timeout": "30s",
@@ -67,6 +68,11 @@ headers is a **504** `upstream timed out`; after them, an event stream ends in a
 [Streaming](../transport/http/proxy/README.md#streaming)) and the access line says `cut=upstream_idle`.
 Either end is `failure_class=timeout` on the line. A client that takes none of a body is given the
 same wait before its upstream is let go, and that is the client's: `cut=client_left`.
+
+`upstream_keepalive_timeout` is how long an unused upstream connection is kept; the first request
+to a host after it pays a dial and a TLS handshake. An upstream that closes idle connections sooner
+wins, so raising it past the vendor's own idle close buys nothing. `0s` is the default, not "never".
+An older binary refuses a file carrying this key, so it is written only once this release is deployed.
 
 `synthetic_session_ttl` is the one worth knowing. `0s` balances every caller that names no session
 of its own; `30m` pins each API key to one engine, which is what a single-placement fleet always
