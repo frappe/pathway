@@ -287,11 +287,7 @@ func (r routes) Get(_ context.Context, model string) ([]domain.Route, error) {
 	return append([]domain.Route(nil), r.s.Routes[model]...), nil
 }
 
-func (r routes) Ping(_ context.Context) error {
-	r.s.mu.Lock()
-	defer r.s.mu.Unlock()
-	return r.s.failed("routes")
-}
+func (r routes) Ping(_ context.Context) error { return r.s.failed("routes") }
 
 func (r routes) Models(_ context.Context) ([]string, error) {
 	r.s.mu.Lock()
@@ -555,11 +551,7 @@ func (u usage) Replay(_ context.Context, a repository.Accrual) (bool, error) {
 	return true, nil
 }
 
-func (u usage) Ping(_ context.Context) error {
-	u.s.mu.Lock()
-	defer u.s.mu.Unlock()
-	return u.s.failed("ping")
-}
+func (u usage) Ping(_ context.Context) error { return u.s.failed("ping") }
 
 // accrue matches the real script: a bucket stamped with another team than the key's record names
 // now is set aside first, and the counters land in one stamped with that team.
