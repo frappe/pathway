@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
@@ -107,7 +108,8 @@ type Limits interface {
 // this only adds numbers to them.
 type Usage interface {
 	// Accrue lands one request in one atomic step — its counters, its cost, and the key's
-	// spend — so a drain never sees half a request, and never a counter without its cost.
+	// spend — so a drain never sees half a request, and never a counter without its cost. Once
+	// per ID: the same request sent again (a resend after a lost reply) moves nothing.
 	Accrue(ctx context.Context, accrual Accrual) error
 	// Drain sets live counters aside under newID — every one, or only these prefixes' when keys is
 	// non-empty — and answers every counter not yet acknowledged, old drains included, so one the
@@ -116,8 +118,8 @@ type Usage interface {
 	// Ack marks (drain id → prefix → days) recorded: each is kept for retention, then expires. A
 	// counter that is not unacknowledged is a no-op. → how many moved.
 	Ack(ctx context.Context, acks Acks, retention time.Duration) (int, error)
-	// Replay lands a spooled accrual exactly as Accrue would, once per ID: a second replay of the
-	// same ID (a crash mid-pass) moves nothing. → whether it landed now.
+	// Replay is Accrue for the spool, which counts what it lands: a line whose ID already landed
+	// (its first write did, or a pass crashed after it) moves nothing. → whether it landed now.
 	Replay(ctx context.Context, accrual Accrual) (bool, error)
 	// Ping reports whether the store answers — the spool replays only while it does.
 	Ping(ctx context.Context) error
@@ -234,10 +236,14 @@ type TeamUpsert struct {
 	CapMessage  string // the 402 text once one of its keys' caps is spent; blank = the default
 }
 
+// ErrUnnamedAccrual refuses an accrual with no ID: without one it would share its landed-once
+// marker with every other such request, and all but the first would be dropped.
+var ErrUnnamedAccrual = errors.New("accrual carries no request id")
+
 // Accrual is one metered request. Fields already carry the cost beside the counters; Cost is
 // repeated so the store can move the key's spend for the month without reading the map back.
 type Accrual struct {
-	// ID is the request id: what makes a spooled accrual's replay land once.
+	// ID is the request id: what makes the request land once, however often it is sent.
 	ID     string           `json:"id"`
 	Prefix string           `json:"prefix"`
 	Fields map[string]int64 `json:"fields"`

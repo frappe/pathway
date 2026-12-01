@@ -274,7 +274,7 @@ func TestRecordAccruesCostAndSpend(t *testing.T) {
 	svc := New(store.Repositories().Usage, store.Repositories().Limits, store.Repositories().Health, quiet())
 
 	svc.Record(context.Background(), Report{
-		Prefix: "abc", Model: "qwen3-4b", Usage: openAIUsage, MeterID: "k1", Budget: 10_000_000, UpstreamStatus: "200",
+		RequestID: "r1", Prefix: "abc", Model: "qwen3-4b", Usage: openAIUsage, MeterID: "k1", Budget: 10_000_000, UpstreamStatus: "200",
 		// $3/Mtok plain, $0.30/Mtok cached, $15/Mtok completion, in nano-USD per Mtok.
 		Pricing: priced(t, "mp1", map[string]int64{"prompt_tokens": 3e9, "cached_tokens": 3e8, "completion_tokens": 15e9}),
 	})
@@ -306,7 +306,7 @@ func TestAnUnpricedRequestStillAccrues(t *testing.T) {
 	store := memory.New()
 	store.Keys["k1"] = domain.KeyRecord{}
 	svc := New(store.Repositories().Usage, store.Repositories().Limits, store.Repositories().Health, quiet())
-	svc.Record(context.Background(), Report{Prefix: "abc", Model: "m", Usage: openAIUsage, MeterID: "k1", UpstreamStatus: "200"})
+	svc.Record(context.Background(), Report{RequestID: "r1", Prefix: "abc", Model: "m", Usage: openAIUsage, MeterID: "k1", UpstreamStatus: "200"})
 
 	usage := store.UsageOf("abc")
 	if _, present := usage["cost"]; present {
@@ -383,7 +383,7 @@ func TestOnlyAServedRequestAccrues(t *testing.T) {
 	} {
 		store := memory.New()
 		svc := New(store.Repositories().Usage, store.Repositories().Limits, store.Repositories().Health, quiet())
-		svc.Record(context.Background(), Report{Prefix: "abc", Model: "m", UpstreamStatus: tc.status, Cut: tc.cut, Usage: openAIUsage})
+		svc.Record(context.Background(), Report{RequestID: "r1", Prefix: "abc", Model: "m", UpstreamStatus: tc.status, Cut: tc.cut, Usage: openAIUsage})
 		if got := store.UsageOf("abc")["request_count"]; got != tc.want {
 			t.Errorf("status %q cut %q: request_count = %d, want %d", tc.status, tc.cut, got, tc.want)
 		}

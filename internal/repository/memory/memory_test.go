@@ -13,7 +13,7 @@ import (
 
 func accrual(prefix, key string, cost int64) repository.Accrual {
 	return repository.Accrual{
-		Prefix: prefix, Key: key, Cost: cost, Budget: 1_000,
+		ID: domain.NewRequestID(), Prefix: prefix, Key: key, Cost: cost, Budget: 1_000,
 		Fields: map[string]int64{"request_count": 1, "completion_tokens": 10, "cost": cost},
 	}
 }

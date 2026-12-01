@@ -22,50 +22,38 @@ import (
 // exactly where the key changed hands.
 type usage struct{ rdb *redis.Client }
 
-// accrueBody lands one request in one call: the counters, then the key's spend under the field its
-// window names and the balance view the drain carries. One script rather than a pipeline because key_spent needs
-// the incremented total, and a drain landing between two calls would split one request across two
-// pulls. The spend moves only on a key the control plane has pushed: writing to an absent hash
-// would fabricate a record that grants nothing. Values travel as strings — a Lua number is a
-// double, and would round a nano-USD total past 14 digits on its way back into a command.
+// accrueScript lands one request in one call, once: the counters, then the key's spend under the
+// field its window names and the balance view the drain carries. One script rather than a pipeline
+// because key_spent needs the incremented total, and a drain landing between two calls would split
+// one request across two pulls. The spend moves only on a key the control plane has pushed: writing
+// to an absent hash would fabricate a record that grants nothing. Values travel as strings — a Lua
+// number is a double, and would round a nano-USD total past 14 digits on its way back into a command.
 //
+// Once per request (onceScript), the marker kept a week: beside the client's resend, the spool
+// replays a line whose first write did land, and may do so days later.
+// ponytail: one marker per request for a week. Shorten the TTL if the store's memory matters.
+//
+// KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged);
 // ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
 // spent:total instead), ARGV[4..] field, value, ...
-const accrueBody = `
-local function accrue(usage, key)
-  for i = 4, #ARGV, 2 do
-    redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
-  end
-  if key == nil or redis.call('EXISTS', key) == 0 then
-    return 0
-  end
-  local field = ARGV[3]
-  if redis.call('HGET', key, 'budget_window') == 'total' then
-    field = 'spent:total'
-  end
-  redis.call('HINCRBY', key, field, ARGV[1])
-  local spent = redis.call('HGET', key, field)
-  redis.call('HSET', usage, 'key_spent', spent, 'key_balance', ARGV[2])
-  if spent ~= '0' then
-    redis.call('HINCRBY', usage, 'key_balance', '-' .. spent)
-  end
+var accrueScript = onceScript(7*24*time.Hour, `
+local usage, key = KEYS[2], KEYS[3]
+for i = 4, #ARGV, 2 do
+  redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
+end
+if key == nil or redis.call('EXISTS', key) == 0 then
   return 1
 end
-`
-
-// KEYS[1] usage:<bucket>, KEYS[2] key:<meter id> (absent = not charged)
-var accrueScript = redis.NewScript(accrueBody + `return accrue(KEYS[1], KEYS[2])`)
-
-// replayScript is accrue behind a once-per-request marker, kept a week: a spool pass that dies
-// after landing a line lands it again next pass, and the marker makes that a no-op. → -1 when
-// the marker was already there.
-//
-// KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged)
-var replayScript = redis.NewScript(accrueBody + `
-if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', 604800) then
-  return -1
+local field = ARGV[3]
+if redis.call('HGET', key, 'budget_window') == 'total' then
+  field = 'spent:total'
 end
-accrue(KEYS[2], KEYS[3])
+redis.call('HINCRBY', key, field, ARGV[1])
+local spent = redis.call('HGET', key, field)
+redis.call('HSET', usage, 'key_spent', spent, 'key_balance', ARGV[2])
+if spent ~= '0' then
+  redis.call('HINCRBY', usage, 'key_balance', '-' .. spent)
+end
 return 1`)
 
 // accrueArgs stamps the spend with the month it lands in, off the now that named the bucket; the
@@ -80,28 +68,23 @@ func accrueArgs(a repository.Accrual, now time.Time) []any {
 }
 
 func (u usage) Accrue(ctx context.Context, a repository.Accrual) error {
-	if a.Prefix == "" || len(a.Fields) == 0 {
-		return nil
-	}
-	now := time.Now()
-	keys := []string{"usage:" + repository.UsageBucket(a.Prefix, now)}
-	if a.Key != "" {
-		keys = append(keys, "key:"+a.Key)
-	}
-	return accrueScript.Run(ctx, u.rdb, keys, accrueArgs(a, now)...).Err()
+	_, err := u.Replay(ctx, a)
+	return err
 }
 
 func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 	if a.Prefix == "" || len(a.Fields) == 0 {
 		return false, nil
 	}
+	if a.ID == "" {
+		return false, repository.ErrUnnamedAccrual
+	}
 	now := time.Now()
-	keys := []string{"accrued:" + a.ID, "usage:" + repository.UsageBucket(a.Prefix, now)}
+	keys := []string{"usage:" + repository.UsageBucket(a.Prefix, now)}
 	if a.Key != "" {
 		keys = append(keys, "key:"+a.Key)
 	}
-	landed, err := replayScript.Run(ctx, u.rdb, keys, accrueArgs(a, now)...).Int()
-	return landed == 1, err
+	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, now)...)
 }
 
 func (u usage) Ping(ctx context.Context) error { return u.rdb.Ping(ctx).Err() }

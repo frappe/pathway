@@ -6,6 +6,7 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"testing"
@@ -37,6 +38,8 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
 		{"AReplayLandsOnce", aReplayLandsOnce},
+		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
+		{"AnAccrualWithNoIDIsRefused", anAccrualWithNoIDIsRefused},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open(t)) })
@@ -342,6 +345,35 @@ func aReplayLandsOnce(t *testing.T, store repository.Store) {
 	}
 	if drained, _ := store.Usage.Drain(ctx, "d1", nil); requests(drained, "d1") != 1 {
 		t.Fatalf("Drain = %v, want one request", drained)
+	}
+}
+
+// The adds are not safe to run twice, and a write can be sent twice: by the client, after a reply
+// it lost, and by the spool, for a line whose first write did land. Either lands nothing more.
+func aRequestSentTwiceLandsOnce(t *testing.T, store repository.Store) {
+	must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{{MeterID: "k1", Prefix: "abc", Status: "active"}}))
+	charged := accrual("r1")
+	charged.Key, charged.Cost = "k1", 250
+	must(t, store.Usage.Accrue(ctx, charged))
+	must(t, store.Usage.Accrue(ctx, charged))
+	if landed, err := store.Usage.Replay(ctx, charged); err != nil || landed {
+		t.Fatalf("Replay after Accrue = %v, %v, want not landed", landed, err)
+	}
+	if spent, err := store.Keys.Spent(ctx, []string{"k1"}); err != nil || spent["k1"] != 250 {
+		t.Fatalf("Spent = %v, %v; want 250, charged once", spent, err)
+	}
+	if drained, _ := store.Usage.Drain(ctx, "d1", nil); requests(drained, "d1") != 1 {
+		t.Fatalf("Drain = %v, want one request", drained)
+	}
+}
+
+// With no ID every such request would share one marker, and all but the first be dropped.
+func anAccrualWithNoIDIsRefused(t *testing.T, store repository.Store) {
+	if err := store.Usage.Accrue(ctx, accrual("")); !errors.Is(err, repository.ErrUnnamedAccrual) {
+		t.Fatalf("Accrue with no ID = %v, want ErrUnnamedAccrual", err)
+	}
+	if drained, _ := store.Usage.Drain(ctx, "d1", nil); requests(drained, "d1") != 0 {
+		t.Fatalf("Drain = %v, want nothing landed", drained)
 	}
 }
 
