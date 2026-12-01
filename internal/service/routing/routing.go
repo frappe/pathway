@@ -74,7 +74,7 @@ type Service struct {
 	routes   repository.Routes
 	sessions repository.Sessions
 	inFlight repository.InFlight
-	health   repository.Health
+	ping     func(context.Context) error
 	log      *slog.Logger
 
 	region string
@@ -111,8 +111,7 @@ type Options struct {
 
 func New(store repository.Store, log *slog.Logger, opts Options) *Service {
 	return &Service{
-		routes: store.Routes, sessions: store.Sessions,
-		inFlight: store.InFlight, health: store.Health,
+		routes: store.Routes, sessions: store.Sessions, inFlight: store.InFlight, ping: store.Ping,
 		log:          log,
 		region:       opts.Region,
 		syntheticTTL: opts.SyntheticTTL,
@@ -195,7 +194,7 @@ var ErrStoreUnreachable = errors.New("store unreachable")
 // CanServe reports whether the store answers: without it nothing authenticates or routes. What is
 // deployed is not asked, so an ejected or empty fleet stays in DNS and answers 503 per request.
 func (s *Service) CanServe(ctx context.Context) error {
-	if err := s.routes.Ping(ctx); err != nil {
+	if err := s.ping(ctx); err != nil {
 		return ErrStoreUnreachable
 	}
 	return nil

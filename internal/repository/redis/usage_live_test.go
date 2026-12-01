@@ -323,7 +323,7 @@ func TestReplayLandsOncePerRequestAgainstRealRedis(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	usage := client.Store().Usage
-	if err := usage.Ping(ctx); err != nil {
+	if err := client.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
 	}
 	accrual := liveAccrual("replayed", "aa", 250)

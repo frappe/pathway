@@ -11,12 +11,13 @@ import (
 // capacity, an in-flight count and a failure count. A session is pinned to the row it lands on so
 // its prefix cache stays warm, and the row's slot is claimed until Release.
 func (s *Service) pickEngine(ctx context.Context, req Request, table []domain.Route, session string, ttl time.Duration) (Decision, error) {
-	var stickyURL string
-	if session != "" {
-		stickyURL, _ = s.sessions.Engine(ctx, session)
+	stickyURL, failures := s.loadState(ctx, table, session, req.RequestID)
+	for i := range failures {
+		if failures[i] >= domain.EjectAfter {
+			table[i].Healthy = false
+			s.log.Debug("target ejected", "engine", table[i].EngineURL, "failures", failures[i])
+		}
 	}
-	s.fillInFlight(ctx, table, req.RequestID)
-	s.markUnhealthy(ctx, table)
 
 	route, status := domain.PickRoute(table, stickyURL, s.region)
 	if status == 429 {
@@ -97,12 +98,8 @@ func (s *Service) PickReplica(ctx context.Context, model, sessionKey, requestID 
 		return domain.Route{}, domain.Deny(503, "no-replica")
 	}
 	table = s.oneKind(model, table)
-	s.fillInFlight(ctx, table, requestID)
-
-	var stickyURL string
-	if sessionKey != "" {
-		stickyURL, _ = s.sessions.Engine(ctx, sessionKey)
-	}
+	// This tier ejects nothing, so the failure counts are not read.
+	stickyURL, _ := s.loadState(ctx, table, sessionKey, requestID)
 	route, status := domain.PickRoute(table, stickyURL, "")
 	if status == 429 {
 		return domain.Route{}, domain.Deny(429, "at-capacity")
@@ -131,40 +128,37 @@ func (s *Service) Release(ctx context.Context, route domain.Route, requestID str
 	}
 }
 
-// fillInFlight sets each engine's InFlight to what it is running now. A store failure leaves every
-// count at zero, degrading to the first healthy route — refusing instead would 503 a working engine
-// over an unreadable counter.
-func (s *Service) fillInFlight(ctx context.Context, table []domain.Route, requestID string) {
+// loadState fills each engine's InFlight and answers the session's pin and each engine's failure
+// count, in one round trip. A store failure leaves the table as pushed and answers neither, so the
+// pick degrades to the first healthy route rather than refusing over an unreadable counter.
+func (s *Service) loadState(ctx context.Context, table []domain.Route, session, requestID string) (string, []int) {
+	state, err := s.inFlight.PickState(ctx, session, engineURLs(table))
+	if err != nil {
+		s.log.Warn("engine state unavailable, falling back to the first healthy route", "rid", requestID, "err", err)
+		return "", nil
+	}
+	for i := range table {
+		table[i].InFlight = state.InFlight[i]
+	}
+	return state.Sticky, state.Failures
+}
+
+func engineURLs(table []domain.Route) []string {
 	urls := make([]string, len(table))
 	for i, r := range table {
 		urls[i] = r.EngineURL
 	}
-	counts, err := s.inFlight.Counts(ctx, urls)
+	return urls
+}
+
+// fillInFlight re-reads the in-flight counts alone, for a pick waiting on room.
+func (s *Service) fillInFlight(ctx context.Context, table []domain.Route, requestID string) {
+	counts, err := s.inFlight.Counts(ctx, engineURLs(table))
 	if err != nil {
 		s.log.Warn("in-flight counts unavailable, falling back to the first healthy route", "rid", requestID, "err", err)
 		return
 	}
 	for i := range table {
 		table[i].InFlight = counts[i]
-	}
-}
-
-// markUnhealthy flips Healthy off where an engine has failed too often in a row; PickRoute's own
-// check does the rest. A store failure leaves the table as the control plane pushed it — ejection
-// is an optimisation on something already correct, so an unreadable counter must not cause an outage.
-func (s *Service) markUnhealthy(ctx context.Context, table []domain.Route) {
-	targets := make([]string, len(table))
-	for i, r := range table {
-		targets[i] = r.EngineURL
-	}
-	failures, err := s.health.Failures(ctx, targets)
-	if err != nil {
-		return
-	}
-	for i := range table {
-		if failures[i] >= domain.EjectAfter {
-			table[i].Healthy = false
-			s.log.Debug("target ejected", "engine", table[i].EngineURL, "failures", failures[i])
-		}
 	}
 }

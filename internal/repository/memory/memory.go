@@ -83,6 +83,7 @@ func (s *Store) Repositories() repository.Store {
 		Keys: keys{s}, Groups: groups{s}, Routes: routes{s},
 		Sessions: sessions{s}, InFlight: inFlight{s}, Health: health{s},
 		Usage: usage{s}, Limits: limits{s}, State: state{s}, ProviderKeys: providerKeys{s},
+		Ping: func(context.Context) error { return s.failed("ping") },
 	}
 }
 
@@ -287,7 +288,20 @@ func (r routes) Get(_ context.Context, model string) ([]domain.Route, error) {
 	return append([]domain.Route(nil), r.s.Routes[model]...), nil
 }
 
-func (r routes) Ping(_ context.Context) error { return r.s.failed("routes") }
+func (r routes) Tables(_ context.Context, models []string) (map[string][]domain.Route, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if err := r.s.failed("routes"); err != nil {
+		return nil, err
+	}
+	tables := map[string][]domain.Route{}
+	for _, model := range models {
+		if table := r.s.Routes[model]; len(table) > 0 {
+			tables[model] = append([]domain.Route(nil), table...)
+		}
+	}
+	return tables, nil
+}
 
 func (r routes) Models(_ context.Context) ([]string, error) {
 	r.s.mu.Lock()
@@ -327,15 +341,6 @@ func (r routes) DeleteModels(_ context.Context, models []string) error {
 
 type sessions struct{ s *Store }
 
-func (s sessions) Engine(_ context.Context, session string) (string, error) {
-	s.s.mu.Lock()
-	defer s.s.mu.Unlock()
-	if err := s.s.failed("sessions"); err != nil {
-		return "", err
-	}
-	return s.s.Sticky[session], nil
-}
-
 func (s sessions) Pin(_ context.Context, session, engineURL string, _ time.Duration) error {
 	s.s.mu.Lock()
 	defer s.s.mu.Unlock()
@@ -359,6 +364,23 @@ func (f inFlight) Counts(_ context.Context, engineURLs []string) ([]int, error) 
 		counts[i] = len(f.s.InFlight[url])
 	}
 	return counts, nil
+}
+
+func (f inFlight) PickState(_ context.Context, session string, engineURLs []string) (repository.PickState, error) {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	for _, name := range []string{"inflight", "health", "sessions"} {
+		if err := f.s.failed(name); err != nil {
+			return repository.PickState{}, err
+		}
+	}
+	state := repository.PickState{
+		Sticky: f.s.Sticky[session], InFlight: make([]int, len(engineURLs)), Failures: make([]int, len(engineURLs)),
+	}
+	for i, url := range engineURLs {
+		state.InFlight[i], state.Failures[i] = len(f.s.InFlight[url]), f.s.Failures[url]
+	}
+	return state, nil
 }
 
 func (f inFlight) Claim(_ context.Context, engineURL, requestID string) error {
@@ -385,19 +407,6 @@ func (f inFlight) Release(_ context.Context, engineURL, requestID string) error 
 }
 
 type health struct{ s *Store }
-
-func (h health) Failures(_ context.Context, targets []string) ([]int, error) {
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	if err := h.s.failed("health"); err != nil {
-		return nil, err
-	}
-	counts := make([]int, len(targets))
-	for i, target := range targets {
-		counts[i] = h.s.Failures[target]
-	}
-	return counts, nil
-}
 
 func (h health) RecordFailure(_ context.Context, target string) error {
 	h.s.mu.Lock()
@@ -550,8 +559,6 @@ func (u usage) Replay(_ context.Context, a repository.Accrual) (bool, error) {
 	u.accrue(a)
 	return true, nil
 }
-
-func (u usage) Ping(_ context.Context) error { return u.s.failed("ping") }
 
 // accrue matches the real script: a bucket stamped with another team than the key's record names
 // now is set aside first, and the counters land in one stamped with that team.

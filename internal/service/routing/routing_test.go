@@ -242,7 +242,7 @@ func TestCanServe(t *testing.T) {
 	ejected.Failures["https://b"] = domain.EjectAfter
 
 	broken := twoEngines()
-	broken.Fail["routes"] = true
+	broken.Fail["ping"] = true
 
 	for _, c := range []struct {
 		name  string

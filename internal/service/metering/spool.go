@@ -30,6 +30,7 @@ const maxTries = 5
 // outage; a segmented log if outages ever leave gigabytes behind.
 type Spool struct {
 	usage    repository.Usage
+	ping     func(context.Context) error
 	log      *slog.Logger
 	path     func() string
 	maxBytes func() int64
@@ -60,8 +61,8 @@ type Stats struct {
 	Dead     int64 `json:"dead"`
 }
 
-func NewSpool(usage repository.Usage, log *slog.Logger, path func() string, maxBytes func() int64) *Spool {
-	return &Spool{usage: usage, log: log, path: path, maxBytes: maxBytes}
+func NewSpool(store repository.Store, log *slog.Logger, path func() string, maxBytes func() int64) *Spool {
+	return &Spool{usage: store.Usage, ping: store.Ping, log: log, path: path, maxBytes: maxBytes}
 }
 
 // Add appends one accrual. Past the size cap it is logged and dropped: a full disk must not
@@ -113,7 +114,7 @@ func (s *Spool) Replay(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lines, err := readLines(s.path())
-	if err != nil || len(lines) == 0 || s.usage.Ping(ctx) != nil {
+	if err != nil || len(lines) == 0 || s.ping(ctx) != nil {
 		return
 	}
 	var keep, dead [][]byte
@@ -129,7 +130,7 @@ func (s *Spool) Replay(ctx context.Context) {
 			if landed {
 				s.stats.replayed.Add(1)
 			}
-		case s.usage.Ping(ctx) != nil:
+		case s.ping(ctx) != nil:
 			s.finish(append(keep, lines[i:]...), dead)
 			return
 		case e.Tries+1 >= maxTries:

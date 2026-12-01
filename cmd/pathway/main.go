@@ -98,7 +98,7 @@ func run() error {
 	meter := metering.New(store.Usage, store.Limits, store.Health, log.Process)
 	if !cfg.IsIngress() {
 		// What the store refuses while it is down waits on disk and is replayed once it answers.
-		meter.Spool = metering.NewSpool(store.Usage, log.Process,
+		meter.Spool = metering.NewSpool(store, log.Process,
 			func() string { return live.Get().UsageSpool },
 			func() int64 { return live.Get().UsageSpoolMaxBytes })
 		go meter.Spool.Run(context.Background(), 5*time.Second)

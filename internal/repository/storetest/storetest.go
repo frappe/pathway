@@ -96,7 +96,7 @@ func anUnpushedGroupIsTheZeroValue(t *testing.T, store repository.Store) {
 
 func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	route := domain.Route{EngineURL: "http://e1", Healthy: true}
-	must(t, store.Routes.Ping(ctx))
+	must(t, store.Ping(ctx))
 	for _, model := range []string{"zeta", "alpha"} {
 		must(t, store.Routes.Replace(ctx, model, []domain.Route{route, route}))
 	}
@@ -106,6 +106,10 @@ func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	if routes, err := store.Routes.Get(ctx, "alpha"); err != nil || len(routes) != 2 || routes[0].EngineURL != "http://e1" {
 		t.Fatalf("Get = %+v, %v", routes, err)
 	}
+	tables, err := store.Routes.Tables(ctx, []string{"alpha", "never"})
+	if err != nil || len(tables) != 1 || len(tables["alpha"]) != 2 {
+		t.Fatalf("Tables = %+v, %v, want alpha alone", tables, err)
+	}
 	must(t, store.Routes.DeleteModels(ctx, []string{"zeta"}))
 	if models, _ := store.Routes.Models(ctx); !slices.Equal(models, []string{"alpha"}) {
 		t.Fatalf("after delete Models = %v", models)
@@ -113,12 +117,12 @@ func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 }
 
 func aSessionPinsItsEngine(t *testing.T, store repository.Store) {
-	if engine, err := store.Sessions.Engine(ctx, "s1"); err != nil || engine != "" {
-		t.Fatalf("unpinned: %q, %v", engine, err)
+	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "" {
+		t.Fatalf("unpinned: %q, %v", state.Sticky, err)
 	}
 	must(t, store.Sessions.Pin(ctx, "s1", "http://e1", time.Minute))
-	if engine, err := store.Sessions.Engine(ctx, "s1"); err != nil || engine != "http://e1" {
-		t.Fatalf("pinned: %q, %v", engine, err)
+	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "http://e1" {
+		t.Fatalf("pinned: %q, %v", state.Sticky, err)
 	}
 }
 
@@ -127,9 +131,16 @@ func inFlightCountsClaimsInTheOrderAsked(t *testing.T, store repository.Store) {
 	must(t, store.InFlight.Claim(ctx, "http://e1", "r2"))
 	must(t, store.InFlight.Claim(ctx, "http://e2", "r3"))
 	must(t, store.InFlight.Release(ctx, "http://e1", "r1"))
-	counts, err := store.InFlight.Counts(ctx, []string{"http://e2", "http://none", "http://e1"})
+	engines := []string{"http://e2", "http://none", "http://e1"}
+	counts, err := store.InFlight.Counts(ctx, engines)
 	if err != nil || !slices.Equal(counts, []int{1, 0, 1}) {
 		t.Fatalf("Counts = %v, %v, want [1 0 1]", counts, err)
+	}
+	// The pin rides the same read as the counts, and must not shift them.
+	must(t, store.Sessions.Pin(ctx, "s2", "http://e2", time.Minute))
+	state, err := store.InFlight.PickState(ctx, "s2", engines)
+	if err != nil || state.Sticky != "http://e2" || !slices.Equal(state.InFlight, counts) || !slices.Equal(state.Failures, []int{0, 0, 0}) {
+		t.Fatalf("PickState = %+v, %v", state, err)
 	}
 }
 
@@ -138,8 +149,9 @@ func aSuccessClearsTheFailures(t *testing.T, store repository.Store) {
 	must(t, store.Health.RecordFailure(ctx, "a"))
 	must(t, store.Health.RecordFailure(ctx, "b"))
 	must(t, store.Health.RecordSuccess(ctx, "b"))
-	if failures, err := store.Health.Failures(ctx, []string{"b", "a", "none"}); err != nil || !slices.Equal(failures, []int{0, 2, 0}) {
-		t.Fatalf("Failures = %v, %v, want [0 2 0]", failures, err)
+	state, err := store.InFlight.PickState(ctx, "", []string{"b", "a", "none"})
+	if err != nil || !slices.Equal(state.Failures, []int{0, 2, 0}) {
+		t.Fatalf("Failures = %v, %v, want [0 2 0]", state.Failures, err)
 	}
 }
 

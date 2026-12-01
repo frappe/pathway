@@ -16,7 +16,7 @@ func spoolFixture(t *testing.T, maxBytes int64) (*memory.Store, *Service, string
 	store.Keys["k1"] = domain.KeyRecord{Budget: 1_000}
 	path := filepath.Join(t.TempDir(), "spool.jsonl")
 	svc := New(store.Repositories().Usage, store.Repositories().Limits, store.Repositories().Health, quiet())
-	svc.Spool = NewSpool(store.Repositories().Usage, quiet(), func() string { return path }, func() int64 { return maxBytes })
+	svc.Spool = NewSpool(store.Repositories(), quiet(), func() string { return path }, func() int64 { return maxBytes })
 	return store, svc, path
 }
 
@@ -142,7 +142,7 @@ func TestARestartReplaysFromDisk(t *testing.T) {
 	store.Fail["usage"] = true
 	record(t, svc, "rid-1")
 	delete(store.Fail, "usage")
-	fresh := NewSpool(store.Repositories().Usage, quiet(), func() string { return path }, func() int64 { return 1 << 20 })
+	fresh := NewSpool(store.Repositories(), quiet(), func() string { return path }, func() int64 { return 1 << 20 })
 	if fresh.Stats().Depth != 1 {
 		t.Fatalf("depth = %d, want the line the last process spooled", fresh.Stats().Depth)
 	}

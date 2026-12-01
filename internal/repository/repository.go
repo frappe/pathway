@@ -51,18 +51,16 @@ type Groups interface {
 // Routes is the model → placements table the control plane pushes.
 type Routes interface {
 	Get(ctx context.Context, model string) ([]domain.Route, error)
+	// Tables is the table of each of these models that has a placement, in one read.
+	Tables(ctx context.Context, models []string) (map[string][]domain.Route, error)
 	// Models lists every model with at least one placement, deduped and sorted.
 	Models(ctx context.Context) ([]string, error)
 	Replace(ctx context.Context, model string, routes []domain.Route) error
 	DeleteModels(ctx context.Context, models []string) error
-	// Ping reports whether the store answers: what the health check asks.
-	Ping(ctx context.Context) error
 }
 
 // Sessions is the affinity pin: a caller keeps its engine so its prefix cache stays warm.
 type Sessions interface {
-	// Engine answers "" when the session has no pin, which is not an error.
-	Engine(ctx context.Context, session string) (string, error)
 	Pin(ctx context.Context, session, engineURL string, ttl time.Duration) error
 }
 
@@ -72,14 +70,22 @@ type InFlight interface {
 	// Counts answers one number per engine, in the order given. A store failure returns an error
 	// and the caller degrades to taking the first healthy route rather than refusing the request.
 	Counts(ctx context.Context, engineURLs []string) ([]int, error)
+	// PickState is everything an engine pick reads, in one round trip. A blank session has no pin.
+	PickState(ctx context.Context, session string, engineURLs []string) (PickState, error)
 	Claim(ctx context.Context, engineURL, requestID string) error
 	Release(ctx context.Context, engineURL, requestID string) error
 }
 
-// Health is the consecutive-failure count behind passive ejection.
+// PickState is the session's pinned engine ("" for none) and, per engine in the order asked, what
+// is running on it and how often it has failed in a row.
+type PickState struct {
+	Sticky   string
+	InFlight []int
+	Failures []int
+}
+
+// Health is the consecutive-failure count behind passive ejection, read with InFlight.PickState.
 type Health interface {
-	// Failures answers one count per target, in the order given.
-	Failures(ctx context.Context, targets []string) ([]int, error)
 	RecordFailure(ctx context.Context, target string) error
 	RecordSuccess(ctx context.Context, target string) error
 }
@@ -123,8 +129,6 @@ type Usage interface {
 	// Replay is Accrue for the spool, which counts what it lands: a line whose ID already landed
 	// (its first write did, or a pass crashed after it) moves nothing. → whether it landed now.
 	Replay(ctx context.Context, accrual Accrual) (bool, error)
-	// Ping reports whether the store answers — the spool replays only while it does.
-	Ping(ctx context.Context) error
 }
 
 // Drains is drain id → key prefix → day → counters, as the control plane receives them. The day
@@ -199,6 +203,9 @@ type Store struct {
 	State    State
 	// ProviderKeys is unused on an ingress, which dials no vendor.
 	ProviderKeys ProviderKeys
+	// Ping reports whether the store answers: the health check asks it, and the spool replays only
+	// while it does.
+	Ping func(ctx context.Context) error
 }
 
 // The upsert shapes the control plane pushes. Deliberately flat strings, matching the wire: the
