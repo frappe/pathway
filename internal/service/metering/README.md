@@ -113,7 +113,7 @@ the two sides can only disagree when they hold different rates for one pricing i
 moved. The spend moves only on a key the control plane has pushed.
 
 **A request lands once.** The script's adds are not safe to run twice, so it starts with
-`SET accrued:<request id> NX EX 604800` and writes nothing when the marker is already there (the
+`SET accrued:<request id> NX EX <usage_retention>` (three days by default, never under a minute) and writes nothing when the marker is already there (the
 store's `onceScript`, which the count of a vendor key's attempt goes through as well). A
 request can be sent twice two ways: the store's client resends a command whose reply it lost (a
 read timeout, a closed connection), and the spool replays a line whose first write ran but answered

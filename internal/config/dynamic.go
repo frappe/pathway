@@ -43,7 +43,8 @@ type Dynamic struct {
 	UpgradeTimeout string `json:"upgrade_timeout"`
 
 	// UsageRetention is how long a drain the control plane has acknowledged stays in Redis before
-	// it expires — what a control plane restored from backup could read back.
+	// it expires — what a control plane restored from backup could read back. A landed request is
+	// remembered as long, so that it is not landed again.
 	UsageRetention string `json:"usage_retention"`
 
 	// UsageSpool is the file a request's usage is appended to when the store is down, replayed

@@ -149,18 +149,18 @@ func providerKeyKey(id string) string { return "pk:" + id }
 // outlive the client's resends, which are over within seconds. No expiry on the hash: Take is what
 // clears it.
 //
-// KEYS[1] counted:<attempt>, KEYS[2] pk:<key id>; ARGV[1] the status class, ARGV[2] '1' when the
-// key was rejected, ARGV[3] now, ARGV[4] '1' when it was rate limited.
-var countScript = onceScript(time.Minute, `
+// KEYS[1] counted:<attempt>, KEYS[2] pk:<key id>; ARGV[2] the status class, ARGV[3] '1' when the
+// key was rejected, ARGV[4] now, ARGV[5] '1' when it was rate limited.
+var countScript = onceScript(`
 local key = KEYS[2]
 redis.call('HINCRBY', key, 'requests', 1)
-redis.call('HINCRBY', key, ARGV[1], 1)
-if ARGV[2] == '1' then
+redis.call('HINCRBY', key, ARGV[2], 1)
+if ARGV[3] == '1' then
   redis.call('HINCRBY', key, 'rejected', 1)
 end
-redis.call('HSET', key, 'last_used', ARGV[3])
-if ARGV[4] == '1' then
-  redis.call('HSET', key, 'last_rate_limited', ARGV[3])
+redis.call('HSET', key, 'last_used', ARGV[4])
+if ARGV[5] == '1' then
+  redis.call('HSET', key, 'last_rate_limited', ARGV[4])
 end
 return 1`)
 
@@ -170,7 +170,7 @@ func (p providerKeys) Count(ctx context.Context, id string, status int) error {
 }
 
 func (p providerKeys) count(ctx context.Context, marker, id string, status int) error {
-	_, err := landOnce(ctx, p.rdb, countScript, marker, []string{providerKeyKey(id)},
+	_, err := landOnce(ctx, p.rdb, countScript, marker, time.Minute, []string{providerKeyKey(id)},
 		domain.KeyStatusClass(status), flag(domain.IsKeyRejected(status)), time.Now().Unix(), flag(status == 429))
 	return err
 }

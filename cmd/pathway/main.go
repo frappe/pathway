@@ -66,7 +66,7 @@ func run() error {
 		return err
 	}
 
-	client := redisstore.New(cfg.RedisAddr, cfg.RedisPassword)
+	client := redisstore.New(cfg.RedisAddr, cfg.RedisPassword, func() time.Duration { return live.Get().UsageRetention })
 	if err := client.Ping(context.Background()); err != nil {
 		return err
 	}

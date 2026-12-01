@@ -34,7 +34,7 @@ var redisAddr = goflag.String("redis", "localhost:6390", "address of a THROWAWAY
 
 func liveStore(t *testing.T) (*Client, repository.State) {
 	t.Helper()
-	client := New(*redisAddr, "")
+	client := New(*redisAddr, "", func() time.Duration { return time.Hour })
 	ctx := context.Background()
 	if err := client.Ping(ctx); err != nil {
 		t.Skipf("no redis at %s: %v", *redisAddr, err)

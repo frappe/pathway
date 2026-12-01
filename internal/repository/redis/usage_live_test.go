@@ -338,8 +338,22 @@ func TestReplayLandsOncePerRequestAgainstRealRedis(t *testing.T) {
 	if h["request_count"] != "1" || h["key_spent"] != "250" {
 		t.Errorf("usage:replayed = %v, want one request and 250 spent", h)
 	}
-	if ttl, _ := client.rdb.TTL(ctx, "accrued:rid-live-1").Result(); ttl <= 0 {
-		t.Errorf("marker ttl = %v, want a week", ttl)
+	if ttl, _ := client.rdb.TTL(ctx, "accrued:rid-live-1").Result(); ttl <= 59*time.Minute || ttl > time.Hour {
+		t.Errorf("marker ttl = %v, want the store's retention, an hour", ttl)
+	}
+}
+
+// A retention of zero must not cost the marker: it has to outlive the client's resends.
+func TestTheMarkerOutlivesAZeroRetention(t *testing.T) {
+	liveStore(t)
+	client := New(*redisAddr, "", func() time.Duration { return 0 })
+	t.Cleanup(func() { client.Close() })
+	ctx, accrual := context.Background(), liveAccrual("abc", "", 3)
+	if err := client.Store().Usage.Accrue(ctx, accrual); err != nil {
+		t.Fatalf("Accrue: %v", err)
+	}
+	if ttl, _ := client.rdb.TTL(ctx, "accrued:"+accrual.ID).Result(); ttl <= 0 || ttl > time.Minute {
+		t.Errorf("marker ttl = %v, want a minute", ttl)
 	}
 }
 

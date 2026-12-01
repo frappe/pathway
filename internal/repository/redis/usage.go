@@ -20,7 +20,11 @@ import (
 // under drained:<drain id>:<bucket>; so does the push that moves the key to another team, which
 // stamps the set-aside with the team charged for it (`team`), so the control plane's books split
 // exactly where the key changed hands.
-type usage struct{ rdb *redis.Client }
+type usage struct {
+	rdb *redis.Client
+	// retention is usage_retention: how long a landed request is remembered.
+	retention func() time.Duration
+}
 
 // accrueScript lands one request in one call, once: the counters, then the key's spend under the
 // field its window names and the balance view the drain carries. One script rather than a pipeline
@@ -29,28 +33,30 @@ type usage struct{ rdb *redis.Client }
 // to an absent hash would fabricate a record that grants nothing. Values travel as strings — a Lua
 // number is a double, and would round a nano-USD total past 14 digits on its way back into a command.
 //
-// Once per request (onceScript), the marker kept a week: beside the client's resend, the spool
-// replays a line whose first write did land, and may do so days later.
-// ponytail: one marker per request for a week. Shorten the TTL if the store's memory matters.
+// Once per request (onceScript), the marker kept usage_retention, as long as an acknowledged drain:
+// beside the client's resend, the spool replays a line whose first write did land, and may do so
+// long after. A line that waits longer than that, on a gateway down for days, is counted again.
+// ponytail: one marker per request for usage_retention. A shorter window of its own if the
+// store's memory matters.
 //
 // KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged);
-// ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
-// spent:total instead), ARGV[4..] field, value, ...
-var accrueScript = onceScript(7*24*time.Hour, `
+// ARGV[2] cost, ARGV[3] budget, ARGV[4] the month's spent field (a total key's spend lands under
+// spent:total instead), ARGV[5..] field, value, ...
+var accrueScript = onceScript(`
 local usage, key = KEYS[2], KEYS[3]
-for i = 4, #ARGV, 2 do
+for i = 5, #ARGV, 2 do
   redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
 end
 if key == nil or redis.call('EXISTS', key) == 0 then
   return 1
 end
-local field = ARGV[3]
+local field = ARGV[4]
 if redis.call('HGET', key, 'budget_window') == 'total' then
   field = 'spent:total'
 end
-redis.call('HINCRBY', key, field, ARGV[1])
+redis.call('HINCRBY', key, field, ARGV[2])
 local spent = redis.call('HGET', key, field)
-redis.call('HSET', usage, 'key_spent', spent, 'key_balance', ARGV[2])
+redis.call('HSET', usage, 'key_spent', spent, 'key_balance', ARGV[3])
 if spent ~= '0' then
   redis.call('HINCRBY', usage, 'key_balance', '-' .. spent)
 end
@@ -84,7 +90,9 @@ func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 	if a.Key != "" {
 		keys = append(keys, "key:"+a.Key)
 	}
-	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, now)...)
+	// Never under a minute, whatever the setting: the marker has to outlive the client's resends.
+	keep := max(u.retention(), time.Minute)
+	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keep, keys, accrueArgs(a, now)...)
 }
 
 func (u usage) Ping(ctx context.Context) error { return u.rdb.Ping(ctx).Err() }
