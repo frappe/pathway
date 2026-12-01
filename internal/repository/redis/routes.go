@@ -58,6 +58,9 @@ func (r routes) Models(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// Ping is refused too while Redis has stopped taking writes, is loading, or is stuck in a script.
+func (r routes) Ping(ctx context.Context) error { return r.rdb.Ping(ctx).Err() }
+
 func (r routes) Replace(ctx context.Context, model string, table []domain.Route) error {
 	encoded, err := sonic.Marshal(table)
 	if err != nil {
