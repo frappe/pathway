@@ -296,6 +296,12 @@ func (r routes) Get(_ context.Context, model string) ([]domain.Route, error) {
 	return append([]domain.Route(nil), r.s.Routes[model]...), nil
 }
 
+func (r routes) Ping(_ context.Context) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	return r.s.failed("routes")
+}
+
 func (r routes) Models(_ context.Context) ([]string, error) {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()

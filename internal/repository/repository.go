@@ -54,6 +54,8 @@ type Routes interface {
 	Models(ctx context.Context) ([]string, error)
 	Replace(ctx context.Context, model string, routes []domain.Route) error
 	DeleteModels(ctx context.Context, models []string) error
+	// Ping reports whether the store answers: what the health check asks.
+	Ping(ctx context.Context) error
 }
 
 // Sessions is the affinity pin: a caller keeps its engine so its prefix cache stays warm.

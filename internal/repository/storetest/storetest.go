@@ -91,6 +91,7 @@ func anUnpushedGroupIsTheZeroValue(t *testing.T, store repository.Store) {
 
 func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	route := domain.Route{EngineURL: "http://e1", Healthy: true}
+	must(t, store.Routes.Ping(ctx))
 	for _, model := range []string{"zeta", "alpha"} {
 		must(t, store.Routes.Replace(ctx, model, []domain.Route{route, route}))
 	}
