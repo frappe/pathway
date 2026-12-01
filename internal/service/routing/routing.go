@@ -74,7 +74,7 @@ type Service struct {
 	routes   repository.Routes
 	sessions repository.Sessions
 	inFlight repository.InFlight
-	health   repository.Health
+	ping     func(context.Context) error
 	log      *slog.Logger
 
 	region string
@@ -111,8 +111,7 @@ type Options struct {
 
 func New(store repository.Store, log *slog.Logger, opts Options) *Service {
 	return &Service{
-		routes: store.Routes, sessions: store.Sessions,
-		inFlight: store.InFlight, health: store.Health,
+		routes: store.Routes, sessions: store.Sessions, inFlight: store.InFlight, ping: store.Ping,
 		log:          log,
 		region:       opts.Region,
 		syntheticTTL: opts.SyntheticTTL,
@@ -189,43 +188,16 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 	return s.pickEngine(ctx, req, table, session, ttl)
 }
 
-// What CanServe reports instead of a bare open socket. Fixed strings: they reach a public health
-// check, so they name no model, engine or count.
-var (
-	ErrStoreUnreachable = errors.New("store unreachable")
-	ErrNoEngine         = errors.New("no reachable engine")
-)
+// ErrStoreUnreachable is what CanServe reports. A fixed string: it reaches a public health check.
+var ErrStoreUnreachable = errors.New("store unreachable")
 
-// CanServe reports whether a pick would succeed for anything at all — what a health check in front
-// of this box actually needs to know. An unreadable store authenticates nobody and routes nothing;
-// a table whose every target has been ejected serves nobody.
-//
-// A fleet with no models pushed is nil, not ErrNoEngine: nothing is deployed, which is not a broken
-// box, and taking every gateway out of DNS for it would be worse than the 503 a caller gets anyway.
-// In-flight counts are deliberately left at zero — a gateway turning traffic away at capacity is
-// working, so capacity must not read as unhealthy.
+// CanServe reports whether the store answers: without it nothing authenticates or routes. What is
+// deployed is not asked, so an ejected or empty fleet stays in DNS and answers 503 per request.
 func (s *Service) CanServe(ctx context.Context) error {
-	models, err := s.routes.Models(ctx)
-	if err != nil {
+	if err := s.ping(ctx); err != nil {
 		return ErrStoreUnreachable
 	}
-	for _, model := range models {
-		table, err := s.routes.Get(ctx, model)
-		if err != nil || len(table) == 0 {
-			continue
-		}
-		table = s.oneKind(model, table)
-		if !table[0].IsProvider() {
-			s.markUnhealthy(ctx, table)
-		}
-		if _, status := domain.PickRoute(table, "", s.region); status == 200 {
-			return nil
-		}
-	}
-	if len(models) == 0 {
-		return nil
-	}
-	return ErrNoEngine
+	return nil
 }
 
 // oneKind drops a mixed table's vendor rows (domain.MixedKinds). Loud once per model, since the

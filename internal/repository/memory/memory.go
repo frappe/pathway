@@ -49,8 +49,8 @@ type Store struct {
 	// every spend adjustment id already applied.
 	Drained map[string]map[string]map[string]int64
 	Unacked map[string]bool
-	// Stamps is the team charged for a set-aside pair, "<id>:<bucket>" → team, only for pairs a
-	// hand-over set aside: the memory twin of the `team` field handOverScript writes.
+	// Stamps is the team each counter is charged to, by live bucket and, once set aside, by
+	// "<id>:<bucket>": the memory twin of the hash's `team` field.
 	Stamps map[string]string
 	// Accrued is the request ids already landed, the memory twin of accrued:<id>.
 	Accrued  map[string]bool
@@ -83,6 +83,7 @@ func (s *Store) Repositories() repository.Store {
 		Keys: keys{s}, Groups: groups{s}, Routes: routes{s},
 		Sessions: sessions{s}, InFlight: inFlight{s}, Health: health{s},
 		Usage: usage{s}, Limits: limits{s}, State: state{s}, ProviderKeys: providerKeys{s},
+		Ping: func(context.Context) error { return s.failed("ping") },
 	}
 }
 
@@ -171,8 +172,6 @@ func (k keys) Resolve(_ context.Context, meterID string) (repository.Holder, boo
 	return holder, true, nil
 }
 
-// Upsert matches the real one: a key held under another team has its live buckets set aside,
-// stamped with that team, before the record is written.
 func (k keys) Upsert(_ context.Context, records []repository.KeyUpsert) error {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
@@ -183,27 +182,13 @@ func (k keys) Upsert(_ context.Context, records []repository.KeyUpsert) error {
 		if rec.MeterID == "" {
 			continue
 		}
-		if held := k.s.Keys[rec.MeterID].Team; held != "" && held != rec.Team {
-			k.s.closeBooks(rec.Prefix, held)
-		}
 		k.s.putKey(rec)
 	}
 	return nil
 }
 
-// closeBooks sets every live bucket of prefix aside under a fresh drain id, stamped with team.
+// setAside moves one live bucket under id, its stamp with it, and marks the pair unacknowledged.
 // Caller holds mu.
-func (s *Store) closeBooks(prefix, team string) {
-	id := repository.NewDrainID(time.Now())
-	for bucket := range s.Usage {
-		if p, _ := repository.SplitBucket(bucket); p == prefix {
-			s.setAside(id, bucket)
-			s.Stamps[id+":"+bucket] = team
-		}
-	}
-}
-
-// setAside moves one live bucket under id and marks the pair unacknowledged. Caller holds mu.
 func (s *Store) setAside(id, bucket string) {
 	if s.Drained[id] == nil {
 		s.Drained[id] = map[string]map[string]int64{}
@@ -211,6 +196,10 @@ func (s *Store) setAside(id, bucket string) {
 	s.Drained[id][bucket] = s.Usage[bucket]
 	s.Unacked[id+":"+bucket] = true
 	delete(s.Usage, bucket)
+	if team, stamped := s.Stamps[bucket]; stamped {
+		s.Stamps[id+":"+bucket] = team
+		delete(s.Stamps, bucket)
+	}
 }
 
 func (k keys) Delete(_ context.Context, ids []string) (int, error) {
@@ -299,6 +288,21 @@ func (r routes) Get(_ context.Context, model string) ([]domain.Route, error) {
 	return append([]domain.Route(nil), r.s.Routes[model]...), nil
 }
 
+func (r routes) Tables(_ context.Context, models []string) (map[string][]domain.Route, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if err := r.s.failed("routes"); err != nil {
+		return nil, err
+	}
+	tables := map[string][]domain.Route{}
+	for _, model := range models {
+		if table := r.s.Routes[model]; len(table) > 0 {
+			tables[model] = append([]domain.Route(nil), table...)
+		}
+	}
+	return tables, nil
+}
+
 func (r routes) Models(_ context.Context) ([]string, error) {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
@@ -337,15 +341,6 @@ func (r routes) DeleteModels(_ context.Context, models []string) error {
 
 type sessions struct{ s *Store }
 
-func (s sessions) Engine(_ context.Context, session string) (string, error) {
-	s.s.mu.Lock()
-	defer s.s.mu.Unlock()
-	if err := s.s.failed("sessions"); err != nil {
-		return "", err
-	}
-	return s.s.Sticky[session], nil
-}
-
 func (s sessions) Pin(_ context.Context, session, engineURL string, _ time.Duration) error {
 	s.s.mu.Lock()
 	defer s.s.mu.Unlock()
@@ -369,6 +364,23 @@ func (f inFlight) Counts(_ context.Context, engineURLs []string) ([]int, error) 
 		counts[i] = len(f.s.InFlight[url])
 	}
 	return counts, nil
+}
+
+func (f inFlight) PickState(_ context.Context, session string, engineURLs []string) (repository.PickState, error) {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	for _, name := range []string{"inflight", "health", "sessions"} {
+		if err := f.s.failed(name); err != nil {
+			return repository.PickState{}, err
+		}
+	}
+	state := repository.PickState{
+		Sticky: f.s.Sticky[session], InFlight: make([]int, len(engineURLs)), Failures: make([]int, len(engineURLs)),
+	}
+	for i, url := range engineURLs {
+		state.InFlight[i], state.Failures[i] = len(f.s.InFlight[url]), f.s.Failures[url]
+	}
+	return state, nil
 }
 
 func (f inFlight) Claim(_ context.Context, engineURL, requestID string) error {
@@ -395,19 +407,6 @@ func (f inFlight) Release(_ context.Context, engineURL, requestID string) error 
 }
 
 type health struct{ s *Store }
-
-func (h health) Failures(_ context.Context, targets []string) ([]int, error) {
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	if err := h.s.failed("health"); err != nil {
-		return nil, err
-	}
-	counts := make([]int, len(targets))
-	for i, target := range targets {
-		counts[i] = h.s.Failures[target]
-	}
-	return counts, nil
-}
 
 func (h health) RecordFailure(_ context.Context, target string) error {
 	h.s.mu.Lock()
@@ -561,14 +560,17 @@ func (u usage) Replay(_ context.Context, a repository.Accrual) (bool, error) {
 	return true, nil
 }
 
-func (u usage) Ping(_ context.Context) error {
-	u.s.mu.Lock()
-	defer u.s.mu.Unlock()
-	return u.s.failed("ping")
-}
-
+// accrue matches the real script: a bucket stamped with another team than the key's record names
+// now is set aside first, and the counters land in one stamped with that team.
 func (u usage) accrue(a repository.Accrual) {
-	bucket := repository.UsageBucket(a.Prefix, time.Now())
+	now := time.Now()
+	bucket := repository.UsageBucket(a.Prefix, now)
+	if team := u.s.Keys[a.Key].Team; team != "" {
+		if charged, stamped := u.s.Stamps[bucket]; stamped && charged != team {
+			u.s.setAside(repository.NewDrainID(now), bucket)
+		}
+		u.s.Stamps[bucket] = team
+	}
 	if u.s.Usage[bucket] == nil {
 		u.s.Usage[bucket] = map[string]int64{}
 	}

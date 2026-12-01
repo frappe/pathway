@@ -33,7 +33,8 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AdmitTakesTheLastSlotOnce", admitTakesTheLastSlotOnce},
 		{"TwiceATokenCeilingSpendsTheNextWindow", twiceATokenCeilingSpendsTheNextWindow},
 		{"ADrainIsResentUntilAcked", aDrainIsResentUntilAcked},
-		{"AKeyThatChangesHandsClosesItsBooks", aKeyThatChangesHandsClosesItsBooks},
+		{"UsageFollowsTheTeamOfAKeyPush", usageFollowsTheKeysTeam(pushKey)},
+		{"UsageFollowsTheTeamOfAStatePush", usageFollowsTheKeysTeam(pushState)},
 		{"SpentIsEachKeysOwnCounter", spentIsEachKeysOwnCounter},
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
@@ -95,6 +96,7 @@ func anUnpushedGroupIsTheZeroValue(t *testing.T, store repository.Store) {
 
 func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	route := domain.Route{EngineURL: "http://e1", Healthy: true}
+	must(t, store.Ping(ctx))
 	for _, model := range []string{"zeta", "alpha"} {
 		must(t, store.Routes.Replace(ctx, model, []domain.Route{route, route}))
 	}
@@ -104,6 +106,10 @@ func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	if routes, err := store.Routes.Get(ctx, "alpha"); err != nil || len(routes) != 2 || routes[0].EngineURL != "http://e1" {
 		t.Fatalf("Get = %+v, %v", routes, err)
 	}
+	tables, err := store.Routes.Tables(ctx, []string{"alpha", "never"})
+	if err != nil || len(tables) != 1 || len(tables["alpha"]) != 2 {
+		t.Fatalf("Tables = %+v, %v, want alpha alone", tables, err)
+	}
 	must(t, store.Routes.DeleteModels(ctx, []string{"zeta"}))
 	if models, _ := store.Routes.Models(ctx); !slices.Equal(models, []string{"alpha"}) {
 		t.Fatalf("after delete Models = %v", models)
@@ -111,12 +117,12 @@ func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 }
 
 func aSessionPinsItsEngine(t *testing.T, store repository.Store) {
-	if engine, err := store.Sessions.Engine(ctx, "s1"); err != nil || engine != "" {
-		t.Fatalf("unpinned: %q, %v", engine, err)
+	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "" {
+		t.Fatalf("unpinned: %q, %v", state.Sticky, err)
 	}
 	must(t, store.Sessions.Pin(ctx, "s1", "http://e1", time.Minute))
-	if engine, err := store.Sessions.Engine(ctx, "s1"); err != nil || engine != "http://e1" {
-		t.Fatalf("pinned: %q, %v", engine, err)
+	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "http://e1" {
+		t.Fatalf("pinned: %q, %v", state.Sticky, err)
 	}
 }
 
@@ -125,9 +131,16 @@ func inFlightCountsClaimsInTheOrderAsked(t *testing.T, store repository.Store) {
 	must(t, store.InFlight.Claim(ctx, "http://e1", "r2"))
 	must(t, store.InFlight.Claim(ctx, "http://e2", "r3"))
 	must(t, store.InFlight.Release(ctx, "http://e1", "r1"))
-	counts, err := store.InFlight.Counts(ctx, []string{"http://e2", "http://none", "http://e1"})
+	engines := []string{"http://e2", "http://none", "http://e1"}
+	counts, err := store.InFlight.Counts(ctx, engines)
 	if err != nil || !slices.Equal(counts, []int{1, 0, 1}) {
 		t.Fatalf("Counts = %v, %v, want [1 0 1]", counts, err)
+	}
+	// The pin rides the same read as the counts, and must not shift them.
+	must(t, store.Sessions.Pin(ctx, "s2", "http://e2", time.Minute))
+	state, err := store.InFlight.PickState(ctx, "s2", engines)
+	if err != nil || state.Sticky != "http://e2" || !slices.Equal(state.InFlight, counts) || !slices.Equal(state.Failures, []int{0, 0, 0}) {
+		t.Fatalf("PickState = %+v, %v", state, err)
 	}
 }
 
@@ -136,8 +149,9 @@ func aSuccessClearsTheFailures(t *testing.T, store repository.Store) {
 	must(t, store.Health.RecordFailure(ctx, "a"))
 	must(t, store.Health.RecordFailure(ctx, "b"))
 	must(t, store.Health.RecordSuccess(ctx, "b"))
-	if failures, err := store.Health.Failures(ctx, []string{"b", "a", "none"}); err != nil || !slices.Equal(failures, []int{0, 2, 0}) {
-		t.Fatalf("Failures = %v, %v, want [0 2 0]", failures, err)
+	state, err := store.InFlight.PickState(ctx, "", []string{"b", "a", "none"})
+	if err != nil || !slices.Equal(state.Failures, []int{0, 2, 0}) {
+		t.Fatalf("Failures = %v, %v, want [0 2 0]", state.Failures, err)
 	}
 }
 
@@ -250,39 +264,64 @@ func aDrainIsResentUntilAcked(t *testing.T, store repository.Store) {
 	}
 }
 
-// The push that moves a key to another team sets its live buckets aside, stamped with the team
-// that was charged for them; what lands after is the new team's, unstamped. A push that keeps the
-// team, and the first push of a key, set nothing aside.
-func aKeyThatChangesHandsClosesItsBooks(t *testing.T, store repository.Store) {
-	push := func(team string) {
-		must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{{MeterID: "k1", Prefix: "abc", Team: team, Status: "active"}}))
-	}
-	push("trial")
-	must(t, store.Usage.Accrue(ctx, accrual("r1")))
-	push("trial")
-	must(t, store.Usage.Accrue(ctx, accrual("r2")))
-	push("customer")
-	must(t, store.Usage.Accrue(ctx, accrual("r3")))
+func heldBy(team string) []repository.KeyUpsert {
+	return []repository.KeyUpsert{{MeterID: "k1", Prefix: "abc", Team: team, Status: "active"}}
+}
 
-	drained, err := store.Usage.Drain(ctx, "d1", nil)
+// The two ways a key's record reaches a store.
+func pushKey(t *testing.T, store repository.Store, team string) {
+	must(t, store.Keys.Upsert(ctx, heldBy(team)))
+}
+
+func pushState(t *testing.T, store repository.Store, team string) {
+	keys := map[string]repository.KeyBucket{domain.BucketOf("k1"): {Hash: team, Records: heldBy(team)}}
+	_, err := store.State.Apply(ctx, repository.StatePush{Keys: keys})
 	must(t, err)
-	var closed []string
-	for id := range drained {
-		if id != "d1" {
-			closed = append(closed, id)
+}
+
+// stamps is every counter of drains as "<team>:<requests>", sorted.
+func stamps(drains repository.Drains) []string {
+	var out []string
+	for _, keys := range drains {
+		for _, days := range keys {
+			for _, counters := range days {
+				out = append(out, counters["team"]+":"+counters["request_count"])
+			}
 		}
 	}
-	if len(closed) != 1 || requests(drained, closed[0]) != 2 || requests(drained, "d1") != 1 {
-		t.Fatalf("Drain = %v, want the trial's two requests under one box-made id and the customer's one under d1", drained)
-	}
-	for _, counters := range drained[closed[0]]["abc"] {
-		if counters["team"] != "trial" {
-			t.Fatalf("set-aside counters = %v, want team trial", counters)
+	slices.Sort(out)
+	return out
+}
+
+// A request is counted under the team its key's record names then, whichever push wrote the record:
+// a moved key with no request after leaves its counter the old team's; the first request after sets
+// that counter aside under an id of the box's own, there and back; a request sent again after the
+// move moves nothing; one of a key the store does not hold is counted unstamped.
+func usageFollowsTheKeysTeam(push func(*testing.T, repository.Store, string)) func(*testing.T, repository.Store) {
+	return func(t *testing.T, store repository.Store) {
+		count := func(id string) {
+			a := accrual(id)
+			a.Key = "k1"
+			must(t, store.Usage.Accrue(ctx, a))
 		}
-	}
-	for _, counters := range drained["d1"]["abc"] {
-		if _, stamped := counters["team"]; stamped {
-			t.Fatalf("live counters = %v, want no team stamp", counters)
+		push(t, store, "trial")
+		count("r1")
+		count("r2")
+		push(t, store, "customer")
+		drained, err := store.Usage.Drain(ctx, "d1", nil)
+		if err != nil || !slices.Equal(stamps(drained), []string{"trial:2"}) {
+			t.Fatalf("moved with no request after = %v, %v, want the trial's two alone", drained, err)
+		}
+		count("r3")
+		push(t, store, "trial")
+		count("r4")
+		count("r3")
+		unheld := repository.Accrual{ID: "r5", Prefix: "xyz", Fields: map[string]int64{"request_count": 1}}
+		must(t, store.Usage.Accrue(ctx, unheld))
+		drained, err = store.Usage.Drain(ctx, "d2", nil)
+		want := []string{":1", "customer:1", "trial:1", "trial:2"}
+		if err != nil || !slices.Equal(stamps(drained), want) || requests(drained, "d2") != 1 {
+			t.Fatalf("there and back = %v, %v, want %v, the customer's one under the box's own id", drained, err, want)
 		}
 	}
 }

@@ -11,8 +11,8 @@ are the interface — changing one means changing `agent_sync.py` and `usage_pul
 | `deploy:<model>` | JSON array of routes | state push, `routes` section |
 | `grove:state_hash` | hash | state push — per-section/bucket fingerprints of what this box holds |
 | `lim:<team\|key>:<id>:<model>:<metric>:<window>:<bucket>` | counter, kept two windows | the gateway — see [Rate limiting](../../service/admission/README.md#rate-limiting) |
-| `usage:<key prefix>:<YYYY-MM-DD>` | hash, one per key per UTC day it was served | the gateway; set aside by `GET /grove-admin/usage`, or by the push that moves the key to another team |
-| `drained:<drain id>:<key prefix>:<YYYY-MM-DD>` | hash, kept `usage_retention` once acked; `team` only on one a push set aside: the team charged for it | `GET /grove-admin/usage` renames a live counter here; so does a key push that changes the key's team, which closes its books under a box-made drain id |
+| `usage:<key prefix>:<YYYY-MM-DD>` | hash, one per key per UTC day it was served; `team` is the team the key's record named when its requests were counted, absent for a key the store does not hold | the gateway; set aside by `GET /grove-admin/usage`, or by the first request counted after the key moved to another team |
+| `drained:<drain id>:<key prefix>:<YYYY-MM-DD>` | hash, kept `usage_retention` once acked; `team` as the live counter carried it | `GET /grove-admin/usage` renames a live counter here; so does the first request counted under another team, under a box-made drain id |
 | `drain:unacked` | set of `<drain id>:<key prefix>:<YYYY-MM-DD>` | every counter set aside and not yet acked |
 | `adjust:<id>` | string, 7 days | `POST /grove-admin/spend-adjust` — ids already applied |
 | `accrued:<request id>` | string, 7 days | the accrue script — every request already landed, so one sent again lands nothing |
@@ -218,9 +218,7 @@ serves no dialect: a data path there is a 404 naming the base it belongs under.
 
 ## Backwards compatibility that is still load-bearing
 
-- A push strips the fields older control planes wrote on a key (`user`, `can_read_balance`,
-  `models`, `priority`), so a record never shows the current policy beside a stale pointer. A
-  control plane still sending a `users` section is refused 400 by name: the policy moved onto the
+- A control plane still sending a `users` section is refused 400 by name: the policy moved onto the
   key in one cut, and this binary must land on a box before that control plane pushes to it.
 - A route with no `kind` is `direct`, which is what every route pushed before the split was.
 - A route with no `upstream_model` sends the caller's `model` unchanged, which is what every route

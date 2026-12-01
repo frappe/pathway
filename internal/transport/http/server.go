@@ -270,7 +270,7 @@ func (s *Server) ContactAt() time.Time {
 // Health answers the check every tier in front of this box asks, and answers it with "can I serve",
 // not "is my socket open" — a DNS tier that drops this box from its answers has to be told about a
 // gateway that is up and useless. 503 the moment a drain starts, which pulls the box out of rotation
-// BEFORE its socket goes anywhere, and 503 when a pick would fail for every model it holds.
+// BEFORE its socket goes anywhere, and 503 when its store does not answer.
 //
 // The body is a fixed word either way: this is reachable from the internet unauthenticated, so it
 // names nothing. The one header, X-Grove-Contact-Age, is seconds since the control plane last

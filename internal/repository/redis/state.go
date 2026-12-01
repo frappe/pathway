@@ -2,7 +2,6 @@ package redis
 
 import (
 	"context"
-	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
@@ -37,7 +36,7 @@ func (s state) Apply(ctx context.Context, push repository.StatePush) (repository
 		if !present {
 			continue
 		}
-		ids, err := s.scanIDs(ctx, prefix)
+		ids, err := scanKeys(ctx, s.rdb, prefix)
 		if err != nil {
 			return counts, err
 		}
@@ -155,24 +154,6 @@ func deleteUnnamed(ctx context.Context, p redis.Pipeliner, prefix string, held [
 	for _, id := range held {
 		if !keep(id) {
 			p.Del(ctx, prefix+id)
-		}
-	}
-}
-
-func (s state) scanIDs(ctx context.Context, prefix string) ([]string, error) {
-	var ids []string
-	var cursor uint64
-	for {
-		found, next, err := s.rdb.Scan(ctx, cursor, prefix+"*", 200).Result()
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range found {
-			ids = append(ids, strings.TrimPrefix(k, prefix))
-		}
-		cursor = next
-		if cursor == 0 {
-			return ids, nil
 		}
 	}
 }

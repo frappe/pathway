@@ -3,8 +3,7 @@ package redis
 import (
 	"context"
 	"errors"
-	"sort"
-	"strings"
+	"slices"
 
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
@@ -31,31 +30,44 @@ func (r routes) Get(ctx context.Context, model string) ([]domain.Route, error) {
 	return out, nil
 }
 
-// Models returns every currently-deployed model (a deploy:<model> key exists = ≥1 placement; empty
-// sets are deleted on push). Deduped and sorted for stable output. /v1/models is low-frequency, so
-// a SCAN per call is fine.
+// Models is every model with a placement, sorted: a walk of the whole keyspace, so only a push
+// that prunes asks for it.
 func (r routes) Models(ctx context.Context) ([]string, error) {
-	seen := map[string]bool{}
-	var cursor uint64
-	for {
-		found, next, err := r.rdb.Scan(ctx, cursor, "deploy:*", 200).Result()
-		if err != nil {
+	found, err := scanKeys(ctx, r.rdb, "deploy:")
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(found)
+	return slices.Compact(found), nil
+}
+
+func (r routes) Tables(ctx context.Context, models []string) (map[string][]domain.Route, error) {
+	if len(models) == 0 {
+		return nil, nil
+	}
+	redisKeys := make([]string, len(models))
+	for i, model := range models {
+		redisKeys[i] = "deploy:" + model
+	}
+	values, err := r.rdb.MGet(ctx, redisKeys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	tables := map[string][]domain.Route{}
+	for i, value := range values {
+		raw, held := value.(string)
+		if !held {
+			continue
+		}
+		var table []domain.Route
+		if err := sonic.Unmarshal([]byte(raw), &table); err != nil {
 			return nil, err
 		}
-		for _, k := range found {
-			seen[strings.TrimPrefix(k, "deploy:")] = true
-		}
-		cursor = next
-		if cursor == 0 {
-			break
+		if len(table) > 0 {
+			tables[models[i]] = table
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for m := range seen {
-		out = append(out, m)
-	}
-	sort.Strings(out)
-	return out, nil
+	return tables, nil
 }
 
 func (r routes) Replace(ctx context.Context, model string, table []domain.Route) error {

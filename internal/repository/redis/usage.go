@@ -16,18 +16,23 @@ import (
 // (repository.UsageBucket), holding both the flat metrics and their per-model and per-deployment
 // twins, so a single drain carries the aggregate and the breakdown together. The day is named off
 // the same clock as the field the key's spend lands under (spentField), and the control plane
-// records the counters on it: its day and month are this store's own. A drain sets a bucket aside
-// under drained:<drain id>:<bucket>; so does the push that moves the key to another team, which
-// stamps the set-aside with the team charged for it (`team`), so the control plane's books split
-// exactly where the key changed hands.
+// records the counters on it: its day and month are this store's own. Each bucket carries `team`,
+// the team its key's record named when the requests were counted: a key that moves to another team
+// starts a fresh bucket at its next request, so the control plane's books split exactly where the
+// key changed hands. A drain sets a bucket aside under drained:<drain id>:<bucket>; so does that
+// first request under the new team, under an id of its own.
 type usage struct{ rdb *redis.Client }
 
-// accrueScript lands one request in one call, once: the counters, then the key's spend under the
-// field its window names and the balance view the drain carries. One script rather than a pipeline
-// because key_spent needs the incremented total, and a drain landing between two calls would split
-// one request across two pulls. The spend moves only on a key the control plane has pushed: writing
-// to an absent hash would fabricate a record that grants nothing. Values travel as strings — a Lua
-// number is a double, and would round a nano-USD total past 14 digits on its way back into a command.
+// accrueScript lands one request in one call, once: the team, the counters, then the key's spend
+// under the field its window names and the balance view the drain carries. One script rather than a
+// pipeline because key_spent needs the incremented total, and a drain landing between two calls
+// would split one request across two pulls. The team and the spend are read off the key's record
+// here, at the count, so a request that outlives a push is the new team's in both. A bucket stamped
+// with another team is set aside first (ARGV[4], unless that name is taken). The spend moves only
+// on a key the control plane has pushed: writing to an absent hash would fabricate a record that
+// grants nothing; such a request, and one whose record names no team, stamps nothing. Values travel
+// as strings — a Lua number is a double, and would round a nano-USD total past 14 digits on its way
+// back into a command.
 //
 // Once per request (onceScript), the marker kept a week: beside the client's resend, the spool
 // replays a line whose first write did land, and may do so days later.
@@ -35,10 +40,25 @@ type usage struct{ rdb *redis.Client }
 //
 // KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged);
 // ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
-// spent:total instead), ARGV[4..] field, value, ...
+// spent:total instead), ARGV[4] "<drain id>:<bucket>" for a bucket this request sets aside,
+// ARGV[5..] field, value, ...
 var accrueScript = onceScript(7*24*time.Hour, `
 local usage, key = KEYS[2], KEYS[3]
-for i = 4, #ARGV, 2 do
+local team = key and redis.call('HGET', key, 'team')
+if team == '' then
+  team = false
+end
+if team then
+  local charged = redis.call('HGET', usage, 'team')
+  if charged and charged ~= team and redis.call('EXISTS', 'drained:' .. ARGV[4]) == 0 then
+    redis.call('RENAME', usage, 'drained:' .. ARGV[4])
+    redis.call('SADD', '`+unackedKey+`', ARGV[4])
+  end
+  if charged ~= team then
+    redis.call('HSET', usage, 'team', team)
+  end
+end
+for i = 5, #ARGV, 2 do
   redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
 end
 if key == nil or redis.call('EXISTS', key) == 0 then
@@ -58,9 +78,11 @@ return 1`)
 
 // accrueArgs stamps the spend with the month it lands in, off the now that named the bucket; the
 // script reads the key's own window and lands a total key's spend under spent:total instead. A
-// spooled accrual replayed after the day turned counts in the new one, day and month alike.
-func accrueArgs(a repository.Accrual, now time.Time) []any {
-	args := []any{a.Cost, a.Budget, spentFieldFor(domain.WindowMonth, now)}
+// spooled accrual replayed after the day turned counts in the new one, day and month alike. The
+// drain id is this request's own: a bucket it sets aside shares none with a pull.
+func accrueArgs(a repository.Accrual, bucket string, now time.Time) []any {
+	aside := repository.NewDrainID(now) + ":" + bucket
+	args := []any{a.Cost, a.Budget, spentFieldFor(domain.WindowMonth, now), aside}
 	for field, n := range a.Fields {
 		args = append(args, field, strconv.FormatInt(n, 10))
 	}
@@ -80,14 +102,13 @@ func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 		return false, repository.ErrUnnamedAccrual
 	}
 	now := time.Now()
-	keys := []string{"usage:" + repository.UsageBucket(a.Prefix, now)}
+	bucket := repository.UsageBucket(a.Prefix, now)
+	keys := []string{"usage:" + bucket}
 	if a.Key != "" {
 		keys = append(keys, "key:"+a.Key)
 	}
-	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, now)...)
+	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, bucket, now)...)
 }
-
-func (u usage) Ping(ctx context.Context) error { return u.rdb.Ping(ctx).Err() }
 
 // A counter set aside lives under drained:<id>:<bucket>, and "<id>:<bucket>" sits in drain:unacked
 // until the control plane acknowledges it. A drain id carries no ':', so the first ':' splits it.
@@ -165,30 +186,13 @@ func (u usage) hashes(ctx context.Context, keyPrefix string, names []string) ([]
 // time it may be a fresh counter that belongs to the next drain.
 //
 // KEYS[1] usage:<bucket>, KEYS[2] drained:<id>:<bucket>, KEYS[3] drain:unacked; ARGV[1] "<id>:<bucket>"
-const setAsideBody = `
+var setAsideScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('EXISTS', KEYS[2]) == 1 then
   return 0
 end
 redis.call('RENAME', KEYS[1], KEYS[2])
 redis.call('SADD', KEYS[3], ARGV[1])
-`
-
-var setAsideScript = redis.NewScript(setAsideBody + `return 1`)
-
-// handOverScript is setAside with the team the bucket was charged to stamped on it: the push that
-// moves a key to another team closes its books, and the control plane lands them under that team
-// rather than the key's new one. A stamp lands only with the counters it belongs to.
-//
-// KEYS as setAsideScript; ARGV[1] "<id>:<bucket>", ARGV[2] the team
-var handOverScript = redis.NewScript(setAsideBody + `
-redis.call('HSET', KEYS[2], 'team', ARGV[2])
 return 1`)
-
-// closeBook queues one bucket's hand-over on p, under drain id for team.
-func closeBook(ctx context.Context, p redis.Pipeliner, id, bucket, team string) {
-	member := id + ":" + bucket
-	handOverScript.Eval(ctx, p, []string{"usage:" + bucket, "drained:" + member, unackedKey}, member, team)
-}
 
 // ackScript keeps each acknowledged pair for ARGV[1] seconds, then lets it expire. A pair not in
 // drain:unacked moves nothing.
@@ -211,7 +215,7 @@ return count
 // Nothing is deleted here: a bucket stays until its Ack, so one the control plane fails to record
 // comes back under its own id while the others move on.
 func (u usage) Drain(ctx context.Context, newID string, keys []string) (repository.Drains, error) {
-	live, err := u.scanLive(ctx)
+	live, err := scanKeys(ctx, u.rdb, "usage:")
 	if err != nil {
 		return nil, err
 	}
@@ -226,29 +230,6 @@ func (u usage) Drain(ctx context.Context, newID string, keys []string) (reposito
 		return nil, err
 	}
 	return u.read(ctx, want)
-}
-
-func (u usage) scanLive(ctx context.Context) ([]string, error) {
-	return liveBuckets(ctx, u.rdb, "*")
-}
-
-// liveBuckets is every live counter whose bucket matches the glob, as SCAN names them (a key can
-// come twice; setAside refuses the second).
-func liveBuckets(ctx context.Context, rdb *redis.Client, match string) ([]string, error) {
-	var live []string
-	var cursor uint64
-	for {
-		found, next, err := rdb.Scan(ctx, cursor, "usage:"+match, 1000).Result()
-		if err != nil {
-			return nil, err
-		}
-		for _, key := range found {
-			live = append(live, strings.TrimPrefix(key, "usage:"))
-		}
-		if cursor = next; cursor == 0 {
-			return live, nil
-		}
-	}
 }
 
 // read answers every unacknowledged pair, only the wanted keys' when any are named, their

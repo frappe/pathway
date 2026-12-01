@@ -133,11 +133,11 @@ func TestStateApplyAgainstRealRedis(t *testing.T) {
 	}
 }
 
-// A push lands the whole policy on the key and strips what older control planes wrote there.
+// A push lands the whole policy on the key and leaves its spend alone.
 func TestAKeyRecordRoundTripsItsPolicy(t *testing.T) {
 	client, state := liveStore(t)
 	ctx := context.Background()
-	client.rdb.HSet(ctx, "key:aa", "user", "GU-1", "can_read_balance", "1", spentFieldFor(domain.WindowMonth, time.Now()), "40")
+	client.rdb.HSet(ctx, "key:aa", spentFieldFor(domain.WindowMonth, time.Now()), "40")
 	bucket := domain.BucketOf("aa")
 	if _, err := state.Apply(ctx, repository.StatePush{Keys: map[string]repository.KeyBucket{
 		bucket: {Hash: "kh", Records: []repository.KeyUpsert{{
@@ -154,11 +154,6 @@ func TestAKeyRecordRoundTripsItsPolicy(t *testing.T) {
 		!rec.Limited || !rec.LogPayloads || rec.Geography != "eu" || rec.Budget != 1_000 ||
 		rec.Spent != 40 || len(rec.Limits) != 1 {
 		t.Errorf("Resolve = %+v, %v, %v; want every pushed field and spent left alone", rec, found, err)
-	}
-	for _, stale := range []string{"user", "can_read_balance"} {
-		if client.rdb.HExists(ctx, "key:aa", stale).Val() {
-			t.Errorf("stale field %q survived the push", stale)
-		}
 	}
 }
 

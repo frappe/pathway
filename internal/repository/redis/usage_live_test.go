@@ -81,7 +81,7 @@ func TestAccrueAgainstRealRedis(t *testing.T) {
 }
 
 // Spend counts under this month's field: an earlier month's counter and the lifetime `spent` of
-// older gateways read as nothing, a push strips the latter, and an accrue moves only this month's.
+// older gateways read as nothing, and an accrue moves only this month's.
 func TestSpentIsThisMonthsOnRealRedis(t *testing.T) {
 	client, state := liveStore(t)
 	ctx := context.Background()
@@ -95,9 +95,6 @@ func TestSpentIsThisMonthsOnRealRedis(t *testing.T) {
 	}
 	if holder, _, _ := client.Store().Keys.Resolve(ctx, "aa"); holder.Key.Spent != 0 {
 		t.Errorf("a new month reads spent %d, want 0", holder.Key.Spent)
-	}
-	if client.rdb.HExists(ctx, "key:aa", "spent").Val() {
-		t.Error("the lifetime spent survived the push")
 	}
 
 	if err := client.Store().Usage.Accrue(ctx, liveAccrual("abc", "aa", 250)); err != nil {
@@ -323,7 +320,7 @@ func TestReplayLandsOncePerRequestAgainstRealRedis(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	usage := client.Store().Usage
-	if err := usage.Ping(ctx); err != nil {
+	if err := client.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
 	}
 	accrual := liveAccrual("replayed", "aa", 250)

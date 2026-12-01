@@ -233,9 +233,10 @@ One goroutine per request, as net/http gives it. What is shared between them:
   `Reconfigure`, so in-flight requests finish on the transport they started with.
 - **The drain flag** — `atomic.Bool`.
 - **Redis** — `go-redis` pools connections; every multi-key read is a pipeline or one script, and the
-  usage write is a transaction so a drain never sees half a request. A key push that moves the key
-  to another team closes its books in the same transaction: the live buckets are set aside stamped
-  with the team charged, so a request is wholly the old team's or wholly the new one's.
+  usage write is a transaction so a drain never sees half a request. The same write stamps the
+  bucket with the team the key's record names then, and sets a bucket stamped with another team
+  aside first, so a request is wholly the old team's or wholly the new one's however a push moved
+  the key.
 
 Nothing takes a lock across an I/O call, and no request-scoped value is shared between requests.
 

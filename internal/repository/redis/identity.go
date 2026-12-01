@@ -193,45 +193,20 @@ func keyFields(rec repository.KeyUpsert) map[string]any {
 	}
 }
 
-// staleKeyFields were written by control planes before the policy moved onto the key: the user
-// pointer and the balance-read flag, and the flattened model set before that; and `spent`, the
-// lifetime counter this gateway kept before spend was counted by month. Dropped with every write
-// so a record never shows new fields beside stale ones.
-var staleKeyFields = []string{"user", "can_read_balance", "models", "priority", "spent"}
-
-// writeKey lands one record whole: the write and the strip of stale fields go in one
-// transaction, so a reader never sees it half-updated.
+// writeKey lands one key record whole.
 func writeKey(ctx context.Context, p redis.Pipeliner, rec repository.KeyUpsert) {
-	redisKey := "key:" + rec.MeterID
-	p.HSet(ctx, redisKey, keyFields(rec))
-	p.HDel(ctx, redisKey, staleKeyFields...)
+	p.HSet(ctx, "key:"+rec.MeterID, keyFields(rec))
 }
 
-// Upsert lands each record whole. A key that changed hands — held here under a team the push
-// does not name — has its live buckets set aside in the same transaction, stamped with the team
-// that was charged for them: a request lands wholly in the old team's bucket or wholly in a
-// fresh one under the new record, so the control plane's books split exactly where the key moved.
+// Upsert lands each record whole. A push that moves a key to another team writes the record and
+// nothing else: the usage splits at the next request counted (accrueScript).
 func (k keys) Upsert(ctx context.Context, records []repository.KeyUpsert) error {
-	held, err := k.teamsOf(ctx, records)
-	if err != nil {
-		return err
-	}
-	for i, rec := range records {
+	for _, rec := range records {
 		if rec.MeterID == "" {
 			continue
 		}
-		var closing []string
-		if held[i] != "" && held[i] != rec.Team {
-			if closing, err = liveBuckets(ctx, k.rdb, rec.Prefix+":*"); err != nil {
-				return err
-			}
-		}
-		id := repository.NewDrainID(time.Now())
-		_, err = k.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		_, err := k.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
 			writeKey(ctx, p, rec)
-			for _, bucket := range closing {
-				closeBook(ctx, p, id, bucket, held[i])
-			}
 			return nil
 		})
 		if err != nil {
@@ -239,25 +214,6 @@ func (k keys) Upsert(ctx context.Context, records []repository.KeyUpsert) error 
 		}
 	}
 	return nil
-}
-
-// teamsOf is the team each record's key is held under on this store, "" for one not held: one
-// round trip however many records.
-func (k keys) teamsOf(ctx context.Context, records []repository.KeyUpsert) ([]string, error) {
-	cmds, err := k.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
-		for _, rec := range records {
-			p.HGet(ctx, "key:"+rec.MeterID, "team")
-		}
-		return nil
-	})
-	if err != nil && err != redis.Nil {
-		return nil, err
-	}
-	teams := make([]string, len(cmds))
-	for i, cmd := range cmds {
-		teams[i], _ = cmd.(*redis.StringCmd).Result()
-	}
-	return teams, nil
 }
 
 func (k keys) Delete(ctx context.Context, ids []string) (int, error) {
