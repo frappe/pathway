@@ -52,7 +52,7 @@ type Store struct {
 	// Stamps is the team charged for a set-aside pair, "<id>:<bucket>" → team, only for pairs a
 	// hand-over set aside: the memory twin of the `team` field handOverScript writes.
 	Stamps map[string]string
-	// Accrued is the request ids a replay has landed, the memory twin of accrued:<id>.
+	// Accrued is the request ids already landed, the memory twin of accrued:<id>.
 	Accrued  map[string]bool
 	Retained map[string]time.Duration
 	Adjusted map[string]bool
@@ -534,24 +534,24 @@ func (s *Store) UsageOf(prefix string) map[string]int64 {
 
 type usage struct{ s *Store }
 
-// Accrue matches the real one: counters, cost and the key's spend land under one lock, and the
-// spend moves only on a key the store knows.
-func (u usage) Accrue(_ context.Context, a repository.Accrual) error {
-	u.s.mu.Lock()
-	defer u.s.mu.Unlock()
-	if err := u.s.failed("usage"); err != nil {
-		return err
-	}
-	u.accrue(a)
-	return nil
+func (u usage) Accrue(ctx context.Context, a repository.Accrual) error {
+	_, err := u.Replay(ctx, a)
+	return err
 }
 
-// Replay matches the real one: once per request id.
+// Replay matches the real one: counters, cost and the key's spend land under one lock, once per
+// request id, and the spend moves only on a key the store knows.
 func (u usage) Replay(_ context.Context, a repository.Accrual) (bool, error) {
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 	if err := u.s.failed("usage"); err != nil {
 		return false, err
+	}
+	if a.Prefix == "" || len(a.Fields) == 0 {
+		return false, nil
+	}
+	if a.ID == "" {
+		return false, repository.ErrUnnamedAccrual
 	}
 	if u.s.Accrued[a.ID] {
 		return false, nil

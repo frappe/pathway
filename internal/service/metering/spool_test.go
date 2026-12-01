@@ -62,6 +62,24 @@ func TestAFailedAccrualIsSpooledThenReplayedOnce(t *testing.T) {
 	}
 }
 
+// A write that ran but whose answer was an error is spooled all the same. Its replay adds nothing.
+func TestALineWhoseFirstWriteLandedAddsNothing(t *testing.T) {
+	store, svc, path := spoolFixture(t, 1<<20)
+	store.Fail["usage"] = true
+	record(t, svc, "rid-1")
+	delete(store.Fail, "usage")
+	record(t, svc, "rid-1")
+	if lines(t, path) != 1 || store.UsageOf("K-1")["p:mp1:cost"] != 7 {
+		t.Fatalf("before replay: %d lines, usage %v: want the line and the request landed once", lines(t, path), store.UsageOf("K-1"))
+	}
+
+	svc.Spool.Replay(context.Background())
+	if store.UsageOf("K-1")["p:mp1:cost"] != 7 || store.Keys["k1"].Spent != 7 || lines(t, path) != 0 || svc.Spool.Stats().Replayed != 0 {
+		t.Errorf("landed twice: usage %v, spent %d, %d lines, stats %+v",
+			store.UsageOf("K-1"), store.Keys["k1"].Spent, lines(t, path), svc.Spool.Stats())
+	}
+}
+
 func TestAStoreStillDownKeepsTheLineWithoutATry(t *testing.T) {
 	store, svc, path := spoolFixture(t, 1<<20)
 	store.Fail["usage"], store.Fail["ping"] = true, true

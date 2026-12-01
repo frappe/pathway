@@ -112,14 +112,22 @@ on the usage hash. The pull prices each `p:<pricing id>` group with that same pr
 the two sides can only disagree when they hold different rates for one pricing id. A drain therefore never sees a counter without its cost, or a cost without the spend it
 moved. The spend moves only on a key the control plane has pushed.
 
+**A request lands once.** The script's adds are not safe to run twice, so it starts with
+`SET accrued:<request id> NX EX 604800` and writes nothing when the marker is already there. A
+request can be sent twice two ways: the store's client resends a command whose reply it lost (a
+read timeout, a closed connection), and the spool replays a line whose first write ran but answered
+with an error. The gateway mints the request id, so a caller cannot name one. An accrual with no
+request id is refused: it would share its marker with every other such request.
+
 ## The spool
 
 A request that finishes while the store is down (new ones already 503 at admission)
 cannot land its usage. It is appended as one JSON line — `{"id": "<request id>", "prefix", "fields",
 "cost", "user", "budget", "at"}` — to `usage_spool` and fsynced. At start and every 5 s while it is
 non-empty the gateway PINGs the store; once it answers, each line is replayed through the accrue
-script behind `SET accrued:<request id> NX EX 604800`, so a pass that dies half way lands nothing
-twice, and the file is rewritten (tmp + rename) with only the lines still failing. A line that fails
+script, whose `accrued:<request id>` marker makes a line that already landed a no-op: a pass that
+dies half way lands nothing twice, and neither does a line whose first write did land. The file is
+rewritten (tmp + rename) with only the lines still failing. A line that fails
 five passes while the store answers is set aside in `<usage_spool>.dead` as `{"id", "line",
 "error"}`; one that does not parse goes there at once. Past `usage_spool_max_bytes` (1 GiB) usage is
 logged and dropped. A store still down counts no tries. Only losing the box's disk loses spooled
