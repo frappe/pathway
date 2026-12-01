@@ -2,12 +2,13 @@ package redis
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 
-	"github.com/frappe/pathway/internal/domain"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/frappe/pathway/internal/domain"
+	"github.com/frappe/pathway/internal/repository"
 )
 
 // Gateway-local runtime state: who is pinned where, what is running right now, and which targets
@@ -24,18 +25,6 @@ const (
 
 type sessions struct{ rdb *redis.Client }
 
-// Engine answers "" for a session with no pin. redis.Nil is that case, not a failure.
-func (s sessions) Engine(ctx context.Context, session string) (string, error) {
-	engineURL, err := s.rdb.Get(ctx, "sticky:"+session).Result()
-	if errors.Is(err, redis.Nil) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return engineURL, nil
-}
-
 func (s sessions) Pin(ctx context.Context, session, engineURL string, ttl time.Duration) error {
 	return s.rdb.Set(ctx, "sticky:"+session, engineURL, ttl).Err()
 }
@@ -44,28 +33,75 @@ type inFlight struct{ rdb *redis.Client }
 
 func inflightKey(engineURL string) string { return "inflight:" + engineURL }
 
-// Counts trims entries older than the window, then counts what is left. A sorted set scored by
-// admit time rather than a counter: metering is best effort, and a counter that missed one release
-// would hold that request forever and retire the engine. Here the entry ages out.
-func (f inFlight) Counts(ctx context.Context, engineURLs []string) ([]int, error) {
+// queueCounts queues, per engine, a trim of entries older than the window and a count of the rest.
+// A sorted set scored by admit time rather than a counter: metering is best effort, and a counter
+// that missed one release would hold that request forever. Here the entry ages out.
+func queueCounts(ctx context.Context, p redis.Pipeliner, engineURLs []string) []*redis.IntCmd {
 	cutoff := strconv.FormatInt(time.Now().Add(-inflightWindow).Unix(), 10)
 	cards := make([]*redis.IntCmd, len(engineURLs))
+	for i, engineURL := range engineURLs {
+		key := inflightKey(engineURL)
+		p.ZRemRangeByScore(ctx, key, "-inf", "("+cutoff)
+		cards[i] = p.ZCard(ctx, key)
+	}
+	return cards
+}
+
+func cardCounts(cards []*redis.IntCmd) []int {
+	counts := make([]int, len(cards))
+	for i, card := range cards {
+		counts[i] = int(card.Val())
+	}
+	return counts
+}
+
+func (f inFlight) Counts(ctx context.Context, engineURLs []string) ([]int, error) {
+	var cards []*redis.IntCmd
 	_, err := f.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
-		for i, engineURL := range engineURLs {
-			key := inflightKey(engineURL)
-			p.ZRemRangeByScore(ctx, key, "-inf", "("+cutoff)
-			cards[i] = p.ZCard(ctx, key)
-		}
+		cards = queueCounts(ctx, p, engineURLs)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	counts := make([]int, len(engineURLs))
-	for i := range engineURLs {
-		counts[i] = int(cards[i].Val())
+	return cardCounts(cards), nil
+}
+
+// PickState is one round trip: the counts, and one MGET over the session's pin and every engine's
+// failure count. A missing or unparseable count is 0, which reads as healthy.
+func (f inFlight) PickState(ctx context.Context, session string, engineURLs []string) (repository.PickState, error) {
+	redisKeys := make([]string, 0, len(engineURLs)+1)
+	if session != "" {
+		redisKeys = append(redisKeys, "sticky:"+session)
 	}
-	return counts, nil
+	for _, engineURL := range engineURLs {
+		redisKeys = append(redisKeys, healthKey(engineURL))
+	}
+	if len(redisKeys) == 0 {
+		return repository.PickState{}, nil
+	}
+	var cards []*redis.IntCmd
+	var read *redis.SliceCmd
+	_, err := f.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		cards = queueCounts(ctx, p, engineURLs)
+		read = p.MGet(ctx, redisKeys...)
+		return nil
+	})
+	if err != nil {
+		return repository.PickState{}, err
+	}
+	values := read.Val()
+	state := repository.PickState{InFlight: cardCounts(cards), Failures: make([]int, len(engineURLs))}
+	if session != "" {
+		state.Sticky, _ = values[0].(string)
+		values = values[1:]
+	}
+	for i, value := range values {
+		if text, held := value.(string); held {
+			state.Failures[i], _ = strconv.Atoi(text)
+		}
+	}
+	return state, nil
 }
 
 func (f inFlight) Claim(ctx context.Context, engineURL, requestID string) error {
@@ -93,33 +129,6 @@ func (f inFlight) Release(ctx context.Context, engineURL, requestID string) erro
 type health struct{ rdb *redis.Client }
 
 func healthKey(target string) string { return "health:" + target }
-
-// Failures answers one consecutive-failure count per target. A missing or unparseable value is 0,
-// which reads as healthy — ejection is an optimisation on top of a table that is already correct.
-func (h health) Failures(ctx context.Context, targets []string) ([]int, error) {
-	if len(targets) == 0 {
-		return nil, nil
-	}
-	redisKeys := make([]string, len(targets))
-	for i, target := range targets {
-		redisKeys[i] = healthKey(target)
-	}
-	values, err := h.rdb.MGet(ctx, redisKeys...).Result()
-	if err != nil {
-		return nil, err
-	}
-	counts := make([]int, len(targets))
-	for i, value := range values {
-		text, ok := value.(string)
-		if !ok {
-			continue
-		}
-		if failures, err := strconv.Atoi(text); err == nil {
-			counts[i] = failures
-		}
-	}
-	return counts, nil
-}
 
 func (h health) RecordFailure(ctx context.Context, target string) error {
 	key := healthKey(target)

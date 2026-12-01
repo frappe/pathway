@@ -104,8 +104,6 @@ func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 	return landed == 1, err
 }
 
-func (u usage) Ping(ctx context.Context) error { return u.rdb.Ping(ctx).Err() }
-
 // A counter set aside lives under drained:<id>:<bucket>, and "<id>:<bucket>" sits in drain:unacked
 // until the control plane acknowledges it. A drain id carries no ':', so the first ':' splits it.
 const unackedKey = "drain:unacked"
@@ -228,7 +226,7 @@ return count
 // Nothing is deleted here: a bucket stays until its Ack, so one the control plane fails to record
 // comes back under its own id while the others move on.
 func (u usage) Drain(ctx context.Context, newID string, keys []string) (repository.Drains, error) {
-	live, err := u.scanLive(ctx)
+	live, err := scanKeys(ctx, u.rdb, "usage:", "*")
 	if err != nil {
 		return nil, err
 	}
@@ -243,29 +241,6 @@ func (u usage) Drain(ctx context.Context, newID string, keys []string) (reposito
 		return nil, err
 	}
 	return u.read(ctx, want)
-}
-
-func (u usage) scanLive(ctx context.Context) ([]string, error) {
-	return liveBuckets(ctx, u.rdb, "*")
-}
-
-// liveBuckets is every live counter whose bucket matches the glob, as SCAN names them (a key can
-// come twice; setAside refuses the second).
-func liveBuckets(ctx context.Context, rdb *redis.Client, match string) ([]string, error) {
-	var live []string
-	var cursor uint64
-	for {
-		found, next, err := rdb.Scan(ctx, cursor, "usage:"+match, 1000).Result()
-		if err != nil {
-			return nil, err
-		}
-		for _, key := range found {
-			live = append(live, strings.TrimPrefix(key, "usage:"))
-		}
-		if cursor = next; cursor == 0 {
-			return live, nil
-		}
-	}
 }
 
 // read answers every unacknowledged pair, only the wanted keys' when any are named, their

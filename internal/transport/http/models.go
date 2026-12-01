@@ -24,15 +24,15 @@ type modelObject struct {
 // Each surface lists only what is callable through it: nothing translates, so a model whose every
 // placement speaks the other dialect would 404 there and is left off.
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
-	if models, ok := s.modelsForCaller(w, r); ok {
-		writeModelList(w, s.catalog.SpeakingDialect(r.Context(), models, domain.DialectOpenAI))
+	if models, ok := s.modelsForCaller(w, r, domain.DialectOpenAI); ok {
+		writeModelList(w, models)
 	}
 }
 
 // The same allow-list under /anthropic, in that dialect's shape.
 func (s *Server) handleAnthropicModels(w http.ResponseWriter, r *http.Request) {
-	if models, ok := s.modelsForCaller(w, r); ok {
-		writeAnthropicModelList(w, s.catalog.SpeakingDialect(r.Context(), models, domain.DialectAnthropic))
+	if models, ok := s.modelsForCaller(w, r, domain.DialectAnthropic); ok {
+		writeAnthropicModelList(w, models)
 	}
 }
 
@@ -43,14 +43,14 @@ func modelListIsGetOnly(w http.ResponseWriter, r *http.Request) {
 		r.Method+" "+r.URL.Path+" is not allowed: the model list is GET only")
 }
 
-// modelsForCaller resolves the caller to the models they may see, writing the refusal itself
-// when there are none to show.
-func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+// modelsForCaller resolves the caller to the models they may see on a dialect's surface, writing
+// the refusal itself when there are none to show.
+func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request, dialect string) ([]string, bool) {
 	identity, ok := s.identifyCaller(w, r)
 	if !ok {
 		return nil, false
 	}
-	models, err := s.catalog.ForIdentity(r.Context(), identity)
+	models, err := s.catalog.ForIdentity(r.Context(), identity, dialect)
 	if err != nil {
 		respond.DenialFor(w, r, err)
 		return nil, false

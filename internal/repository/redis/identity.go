@@ -208,7 +208,7 @@ func (k keys) Upsert(ctx context.Context, records []repository.KeyUpsert) error 
 		}
 		var closing []string
 		if held[i] != "" && held[i] != rec.Team {
-			if closing, err = liveBuckets(ctx, k.rdb, rec.Prefix+":*"); err != nil {
+			if closing, err = scanKeys(ctx, k.rdb, "usage:", rec.Prefix+":*"); err != nil {
 				return err
 			}
 		}
