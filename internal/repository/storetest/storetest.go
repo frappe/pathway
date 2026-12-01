@@ -33,7 +33,8 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AdmitTakesTheLastSlotOnce", admitTakesTheLastSlotOnce},
 		{"TwiceATokenCeilingSpendsTheNextWindow", twiceATokenCeilingSpendsTheNextWindow},
 		{"ADrainIsResentUntilAcked", aDrainIsResentUntilAcked},
-		{"AKeyThatChangesHandsClosesItsBooks", aKeyThatChangesHandsClosesItsBooks},
+		{"UsageFollowsTheTeamOfAKeyPush", usageFollowsTheKeysTeam(pushKey)},
+		{"UsageFollowsTheTeamOfAStatePush", usageFollowsTheKeysTeam(pushState)},
 		{"SpentIsEachKeysOwnCounter", spentIsEachKeysOwnCounter},
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
@@ -250,39 +251,64 @@ func aDrainIsResentUntilAcked(t *testing.T, store repository.Store) {
 	}
 }
 
-// The push that moves a key to another team sets its live buckets aside, stamped with the team
-// that was charged for them; what lands after is the new team's, unstamped. A push that keeps the
-// team, and the first push of a key, set nothing aside.
-func aKeyThatChangesHandsClosesItsBooks(t *testing.T, store repository.Store) {
-	push := func(team string) {
-		must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{{MeterID: "k1", Prefix: "abc", Team: team, Status: "active"}}))
-	}
-	push("trial")
-	must(t, store.Usage.Accrue(ctx, accrual("r1")))
-	push("trial")
-	must(t, store.Usage.Accrue(ctx, accrual("r2")))
-	push("customer")
-	must(t, store.Usage.Accrue(ctx, accrual("r3")))
+func heldBy(team string) []repository.KeyUpsert {
+	return []repository.KeyUpsert{{MeterID: "k1", Prefix: "abc", Team: team, Status: "active"}}
+}
 
-	drained, err := store.Usage.Drain(ctx, "d1", nil)
+// The two ways a key's record reaches a store.
+func pushKey(t *testing.T, store repository.Store, team string) {
+	must(t, store.Keys.Upsert(ctx, heldBy(team)))
+}
+
+func pushState(t *testing.T, store repository.Store, team string) {
+	keys := map[string]repository.KeyBucket{domain.BucketOf("k1"): {Hash: team, Records: heldBy(team)}}
+	_, err := store.State.Apply(ctx, repository.StatePush{Keys: keys})
 	must(t, err)
-	var closed []string
-	for id := range drained {
-		if id != "d1" {
-			closed = append(closed, id)
+}
+
+// stamps is every counter of drains as "<team>:<requests>", sorted.
+func stamps(drains repository.Drains) []string {
+	var out []string
+	for _, keys := range drains {
+		for _, days := range keys {
+			for _, counters := range days {
+				out = append(out, counters["team"]+":"+counters["request_count"])
+			}
 		}
 	}
-	if len(closed) != 1 || requests(drained, closed[0]) != 2 || requests(drained, "d1") != 1 {
-		t.Fatalf("Drain = %v, want the trial's two requests under one box-made id and the customer's one under d1", drained)
-	}
-	for _, counters := range drained[closed[0]]["abc"] {
-		if counters["team"] != "trial" {
-			t.Fatalf("set-aside counters = %v, want team trial", counters)
+	slices.Sort(out)
+	return out
+}
+
+// A request is counted under the team its key's record names then, whichever push wrote the record:
+// a moved key with no request after leaves its counter the old team's; the first request after sets
+// that counter aside under an id of the box's own, there and back; a request sent again after the
+// move moves nothing; one of a key the store does not hold is counted unstamped.
+func usageFollowsTheKeysTeam(push func(*testing.T, repository.Store, string)) func(*testing.T, repository.Store) {
+	return func(t *testing.T, store repository.Store) {
+		count := func(id string) {
+			a := accrual(id)
+			a.Key = "k1"
+			must(t, store.Usage.Accrue(ctx, a))
 		}
-	}
-	for _, counters := range drained["d1"]["abc"] {
-		if _, stamped := counters["team"]; stamped {
-			t.Fatalf("live counters = %v, want no team stamp", counters)
+		push(t, store, "trial")
+		count("r1")
+		count("r2")
+		push(t, store, "customer")
+		drained, err := store.Usage.Drain(ctx, "d1", nil)
+		if err != nil || !slices.Equal(stamps(drained), []string{"trial:2"}) {
+			t.Fatalf("moved with no request after = %v, %v, want the trial's two alone", drained, err)
+		}
+		count("r3")
+		push(t, store, "trial")
+		count("r4")
+		count("r3")
+		unheld := repository.Accrual{ID: "r5", Prefix: "xyz", Fields: map[string]int64{"request_count": 1}}
+		must(t, store.Usage.Accrue(ctx, unheld))
+		drained, err = store.Usage.Drain(ctx, "d2", nil)
+		want := []string{":1", "customer:1", "trial:1", "trial:2"}
+		if err != nil || !slices.Equal(stamps(drained), want) || requests(drained, "d2") != 1 {
+			t.Fatalf("there and back = %v, %v, want %v, the customer's one under the box's own id", drained, err, want)
 		}
 	}
 }

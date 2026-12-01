@@ -49,8 +49,8 @@ type Store struct {
 	// every spend adjustment id already applied.
 	Drained map[string]map[string]map[string]int64
 	Unacked map[string]bool
-	// Stamps is the team charged for a set-aside pair, "<id>:<bucket>" → team, only for pairs a
-	// hand-over set aside: the memory twin of the `team` field handOverScript writes.
+	// Stamps is the team each counter is charged to, by live bucket and, once set aside, by
+	// "<id>:<bucket>": the memory twin of the hash's `team` field.
 	Stamps map[string]string
 	// Accrued is the request ids already landed, the memory twin of accrued:<id>.
 	Accrued  map[string]bool
@@ -171,8 +171,6 @@ func (k keys) Resolve(_ context.Context, meterID string) (repository.Holder, boo
 	return holder, true, nil
 }
 
-// Upsert matches the real one: a key held under another team has its live buckets set aside,
-// stamped with that team, before the record is written.
 func (k keys) Upsert(_ context.Context, records []repository.KeyUpsert) error {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
@@ -183,27 +181,13 @@ func (k keys) Upsert(_ context.Context, records []repository.KeyUpsert) error {
 		if rec.MeterID == "" {
 			continue
 		}
-		if held := k.s.Keys[rec.MeterID].Team; held != "" && held != rec.Team {
-			k.s.closeBooks(rec.Prefix, held)
-		}
 		k.s.putKey(rec)
 	}
 	return nil
 }
 
-// closeBooks sets every live bucket of prefix aside under a fresh drain id, stamped with team.
+// setAside moves one live bucket under id, its stamp with it, and marks the pair unacknowledged.
 // Caller holds mu.
-func (s *Store) closeBooks(prefix, team string) {
-	id := repository.NewDrainID(time.Now())
-	for bucket := range s.Usage {
-		if p, _ := repository.SplitBucket(bucket); p == prefix {
-			s.setAside(id, bucket)
-			s.Stamps[id+":"+bucket] = team
-		}
-	}
-}
-
-// setAside moves one live bucket under id and marks the pair unacknowledged. Caller holds mu.
 func (s *Store) setAside(id, bucket string) {
 	if s.Drained[id] == nil {
 		s.Drained[id] = map[string]map[string]int64{}
@@ -211,6 +195,10 @@ func (s *Store) setAside(id, bucket string) {
 	s.Drained[id][bucket] = s.Usage[bucket]
 	s.Unacked[id+":"+bucket] = true
 	delete(s.Usage, bucket)
+	if team, stamped := s.Stamps[bucket]; stamped {
+		s.Stamps[id+":"+bucket] = team
+		delete(s.Stamps, bucket)
+	}
 }
 
 func (k keys) Delete(_ context.Context, ids []string) (int, error) {
@@ -567,8 +555,17 @@ func (u usage) Ping(_ context.Context) error {
 	return u.s.failed("ping")
 }
 
+// accrue matches the real script: a bucket stamped with another team than the key's record names
+// now is set aside first, and the counters land in one stamped with that team.
 func (u usage) accrue(a repository.Accrual) {
-	bucket := repository.UsageBucket(a.Prefix, time.Now())
+	now := time.Now()
+	bucket := repository.UsageBucket(a.Prefix, now)
+	if team := u.s.Keys[a.Key].Team; team != "" {
+		if charged, stamped := u.s.Stamps[bucket]; stamped && charged != team {
+			u.s.setAside(repository.NewDrainID(now), bucket)
+		}
+		u.s.Stamps[bucket] = team
+	}
 	if u.s.Usage[bucket] == nil {
 		u.s.Usage[bucket] = map[string]int64{}
 	}
