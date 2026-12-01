@@ -218,9 +218,7 @@ serves no dialect: a data path there is a 404 naming the base it belongs under.
 
 ## Backwards compatibility that is still load-bearing
 
-- A push strips the fields older control planes wrote on a key (`user`, `can_read_balance`,
-  `models`, `priority`), so a record never shows the current policy beside a stale pointer. A
-  control plane still sending a `users` section is refused 400 by name: the policy moved onto the
+- A control plane still sending a `users` section is refused 400 by name: the policy moved onto the
   key in one cut, and this binary must land on a box before that control plane pushes to it.
 - A route with no `kind` is `direct`, which is what every route pushed before the split was.
 - A route with no `upstream_model` sends the caller's `model` unchanged, which is what every route
