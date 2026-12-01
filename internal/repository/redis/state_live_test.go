@@ -194,6 +194,31 @@ func TestPushedStateNeverExpires(t *testing.T) {
 	}
 }
 
+// The client sends a count again when it lost the reply. The same attempt lands once, under the
+// marker its first send set; another attempt on the same key lands beside it.
+func TestAnAttemptCountedTwiceLandsOnce(t *testing.T) {
+	client, _ := liveStore(t)
+	ctx, keys := context.Background(), providerKeys{client.rdb}
+	for range 2 {
+		if err := keys.count(ctx, "counted:a1", "k1", 429); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+	}
+	if err := keys.count(ctx, "counted:a2", "k1", 200); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	stats, err := keys.Take(ctx, []string{"k1"})
+	if err != nil {
+		t.Fatalf("take: %v", err)
+	}
+	if got := stats["k1"]; got.Requests != 2 || got.RateLimited != 1 || got.OK != 1 {
+		t.Errorf("stats = %+v, want 2 requests: one rate limited, one ok", got)
+	}
+	if ttl := client.rdb.TTL(ctx, "counted:a1").Val(); ttl <= 0 || ttl > time.Minute {
+		t.Errorf("counted:a1 ttl = %v, want within a minute", ttl)
+	}
+}
+
 // Take answers what was counted and leaves nothing behind: the next read is zeros.
 func TestProviderKeysTakeClears(t *testing.T) {
 	client, _ := liveStore(t)

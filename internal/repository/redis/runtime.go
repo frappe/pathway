@@ -144,22 +144,34 @@ type providerKeys struct{ rdb *redis.Client }
 
 func providerKeyKey(id string) string { return "pk:" + id }
 
-// Count is one transaction so a counter never lands without its class, and an attempt never
-// shows as a request that answered nothing. No expiry: Take is what clears it.
+// countScript is one script so a counter never lands without its class, and an attempt never
+// shows as a request that answered nothing. Once per attempt (onceScript): the marker only has to
+// outlive the client's resends, which are over within seconds. No expiry on the hash: Take is what
+// clears it.
+//
+// KEYS[1] counted:<attempt>, KEYS[2] pk:<key id>; ARGV[1] the status class, ARGV[2] '1' when the
+// key was rejected, ARGV[3] now, ARGV[4] '1' when it was rate limited.
+var countScript = onceScript(time.Minute, `
+local key = KEYS[2]
+redis.call('HINCRBY', key, 'requests', 1)
+redis.call('HINCRBY', key, ARGV[1], 1)
+if ARGV[2] == '1' then
+  redis.call('HINCRBY', key, 'rejected', 1)
+end
+redis.call('HSET', key, 'last_used', ARGV[3])
+if ARGV[4] == '1' then
+  redis.call('HSET', key, 'last_rate_limited', ARGV[3])
+end
+return 1`)
+
+// Count names the attempt before it sends, so a resend of the same call carries the same marker.
 func (p providerKeys) Count(ctx context.Context, id string, status int) error {
-	key, now := providerKeyKey(id), time.Now().Unix()
-	_, err := p.rdb.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.HIncrBy(ctx, key, "requests", 1)
-		pipe.HIncrBy(ctx, key, domain.KeyStatusClass(status), 1)
-		if domain.IsKeyRejected(status) {
-			pipe.HIncrBy(ctx, key, "rejected", 1)
-		}
-		pipe.HSet(ctx, key, "last_used", now)
-		if status == 429 {
-			pipe.HSet(ctx, key, "last_rate_limited", now)
-		}
-		return nil
-	})
+	return p.count(ctx, "counted:"+domain.NewRequestID(), id, status)
+}
+
+func (p providerKeys) count(ctx context.Context, marker, id string, status int) error {
+	_, err := landOnce(ctx, p.rdb, countScript, marker, []string{providerKeyKey(id)},
+		domain.KeyStatusClass(status), flag(domain.IsKeyRejected(status)), time.Now().Unix(), flag(status == 429))
 	return err
 }
 

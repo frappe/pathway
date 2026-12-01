@@ -20,6 +20,7 @@ are the interface — changing one means changing `agent_sync.py` and `usage_pul
 | `inflight:<engine>` | sorted set, member = request id; never a vendor's URL | the gateway |
 | `health:<target>` | counter, 60s | the gateway |
 | `pk:<key id>` | hash, until taken | the gateway — what each vendor credential answered; read and deleted by `GET /grove-admin/provider-keys` |
+| `counted:<attempt>` | string, 1 minute | the count script — attempts already landed in `pk:`, so one sent again lands nothing |
 
 Nothing the control plane pushes carries a TTL. The push is hash-gated, so a record that expired
 would stay missing until its section changed; only gateway-owned keys expire
@@ -189,7 +190,7 @@ status in `upstream_status`, and the error log keeps the vendor's own words with
 (`upstream failed`, the line every failure of the upstream's leaves). Nothing else is retried: a
 502 on one key is a 502 on the next. A held attempt leaks nothing to the client; the request is
 billed once whatever it walked, and the access line's `attempts` counts the dials. Every attempt
-lands in `pk:<key id>`
+lands once in `pk:<key id>`
 (`requests`, `ok`, `rate_limited`, `unauthorized`, `unpaid`, `forbidden`, `rejected` — the three
 before it together — `failed`, `last_used`, `last_rate_limited`) until
 `GET /grove-admin/provider-keys?ids=a,b` takes it.

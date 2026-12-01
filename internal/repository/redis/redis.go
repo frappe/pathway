@@ -4,6 +4,8 @@ package redis
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -19,6 +21,25 @@ type Client struct {
 // New dials one Redis: loopback, or the Network's shared store, which needs a password.
 func New(addr, password string) *Client {
 	return &Client{rdb: redis.NewClient(&redis.Options{Addr: addr, Password: password})}
+}
+
+// onceScript is body behind a marker, set if absent and kept ttl: KEYS[1] names it, and a run that
+// finds it already there writes nothing and answers -1. body reads its own keys from KEYS[2] on and
+// answers 1. Every write that adds goes through it, because an add is not safe to run twice and the
+// client sends a command again when it lost the reply (a read timeout, a closed connection): the
+// first copy may have run.
+func onceScript(ttl time.Duration, body string) *redis.Script {
+	return redis.NewScript(fmt.Sprintf(`
+if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', %d) then
+  return -1
+end
+`, int(ttl.Seconds())) + body)
+}
+
+// landOnce runs a onceScript behind marker. → whether it wrote now.
+func landOnce(ctx context.Context, rdb *redis.Client, script *redis.Script, marker string, keys []string, args ...any) (bool, error) {
+	landed, err := script.Run(ctx, rdb, append([]string{marker}, keys...), args...).Int()
+	return landed == 1, err
 }
 
 // Ping fails fast at startup: a gateway that cannot reach its store serves nothing, and finding

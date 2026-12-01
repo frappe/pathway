@@ -29,18 +29,14 @@ type usage struct{ rdb *redis.Client }
 // to an absent hash would fabricate a record that grants nothing. Values travel as strings — a Lua
 // number is a double, and would round a nano-USD total past 14 digits on its way back into a command.
 //
-// Every write sits behind a once-per-request marker, kept a week, because the adds are not safe to
-// run twice and a request can be sent twice: the client resends a command whose reply it lost, and
-// the spool replays a line whose first write did land. → -1 when the marker was already there.
+// Once per request (onceScript), the marker kept a week: beside the client's resend, the spool
+// replays a line whose first write did land, and may do so days later.
 // ponytail: one marker per request for a week. Shorten the TTL if the store's memory matters.
 //
 // KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged);
 // ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
 // spent:total instead), ARGV[4..] field, value, ...
-var accrueScript = redis.NewScript(`
-if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', 604800) then
-  return -1
-end
+var accrueScript = onceScript(7*24*time.Hour, `
 local usage, key = KEYS[2], KEYS[3]
 for i = 4, #ARGV, 2 do
   redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
@@ -84,12 +80,11 @@ func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 		return false, repository.ErrUnnamedAccrual
 	}
 	now := time.Now()
-	keys := []string{"accrued:" + a.ID, "usage:" + repository.UsageBucket(a.Prefix, now)}
+	keys := []string{"usage:" + repository.UsageBucket(a.Prefix, now)}
 	if a.Key != "" {
 		keys = append(keys, "key:"+a.Key)
 	}
-	landed, err := accrueScript.Run(ctx, u.rdb, keys, accrueArgs(a, now)...).Int()
-	return landed == 1, err
+	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, now)...)
 }
 
 func (u usage) Ping(ctx context.Context) error { return u.rdb.Ping(ctx).Err() }
