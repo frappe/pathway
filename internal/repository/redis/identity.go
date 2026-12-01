@@ -179,18 +179,9 @@ func keyFields(rec repository.KeyUpsert) map[string]any {
 	}
 }
 
-// staleKeyFields were written by control planes before the policy moved onto the key: the user
-// pointer and the balance-read flag, and the flattened model set before that; and `spent`, the
-// lifetime counter this gateway kept before spend was counted by month. Dropped with every write
-// so a record never shows new fields beside stale ones.
-var staleKeyFields = []string{"user", "can_read_balance", "models", "priority", "spent"}
-
-// writeKey lands one record whole: the write and the strip of stale fields go in one
-// transaction, so a reader never sees it half-updated.
+// writeKey lands one key record whole.
 func writeKey(ctx context.Context, p redis.Pipeliner, rec repository.KeyUpsert) {
-	redisKey := "key:" + rec.MeterID
-	p.HSet(ctx, redisKey, keyFields(rec))
-	p.HDel(ctx, redisKey, staleKeyFields...)
+	p.HSet(ctx, "key:"+rec.MeterID, keyFields(rec))
 }
 
 // Upsert lands each record whole. A key that changed hands — held here under a team the push
