@@ -514,23 +514,29 @@ func TestUsageFieldsMergesTheFirstUsageLine(t *testing.T) {
 	}
 }
 
-// Morph's stream opens with a part of the prompt and no cache bucket, and closes with the rest
-// beside the cache read, as Anthropic counts it (4698, then 195 with 8704 read, measured
-// 2026-12-02). The prompt is the last line's sum, the 8899 its chat shape answers.
-func TestUsageFieldsOfAStreamThatOpensWithAPartOfThePrompt(t *testing.T) {
-	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":4698,"output_tokens":0}}}`
-	last := `data: {"type":"message_delta","usage":{"input_tokens":195,"output_tokens":18,` +
-		`"cache_read_input_tokens":8704,"cache_creation_input_tokens":0}}`
+// Morph's stream opens with an estimate of the prompt and no cache bucket, and closes with the
+// count beside the cache read (9813, then 79 with 2752 read, for a prompt its plain answer counts
+// as 2831, measured 2026-12-02). The last line's count is the prompt; a stream that ended before
+// it has the estimate alone.
+func TestUsageFieldsOfAStreamThatOpensWithAnEstimate(t *testing.T) {
+	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":9813,"output_tokens":0}}}`
+	last := `data: {"type":"message_delta","usage":{"input_tokens":79,"output_tokens":64,` +
+		`"cache_read_input_tokens":2752,"cache_creation_input_tokens":0}}`
 	fields, trusted := UsageFields(Report{Model: "glm", UsageStart: start, Usage: last})
 	if !trusted {
 		t.Error("a consistent response was flagged")
 	}
 	for field, want := range map[string]int64{
-		"prompt_tokens": 8899, "cached_tokens": 8704, "completion_tokens": 18, "total_tokens": 8917,
+		"prompt_tokens": 2831, "cached_tokens": 2752, "completion_tokens": 64, "total_tokens": 2895,
 	} {
 		if fields[field] != want {
 			t.Errorf("%s = %d, want %d", field, fields[field], want)
 		}
+	}
+
+	fields, _ = UsageFields(Report{Model: "glm", Usage: start})
+	if fields["prompt_tokens"] != 9813 || fields["total_tokens"] != 9813 {
+		t.Errorf("a stream that ended before its last usage line: %v", fields)
 	}
 }
 

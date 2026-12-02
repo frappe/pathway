@@ -555,3 +555,26 @@ The vendor gets:
 ```json
 {"max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "model": "morph-glm53flash"}
 ```
+
+## 13. A first usage count that is an estimate
+
+**What the vendor does.** An Anthropic stream reports usage twice: `message_start` carries the
+prompt count and its cache buckets, `message_delta` the output. Morph's `message_start` carries an
+estimate off the prompt's length, with no cache bucket, and its `message_delta` the count. One
+prompt of about 39,000 characters (2026-12-02) answered:
+
+```json
+{"type": "message_start", "message": {"usage": {"input_tokens": 9813, "output_tokens": 0}}}
+{"type": "message_delta", "usage": {"input_tokens": 79, "output_tokens": 64, "cache_read_input_tokens": 2752, "cache_creation_input_tokens": 0}}
+```
+
+Its plain answer and its chat shape count the same prompt as 2831. The estimate also reads low:
+4698 for a prompt of 8899. DeepSeek's and Baseten's Anthropic fronts carry the count on both
+events.
+
+**The reading.** Nothing is rewritten: the stream reaches the caller as Morph sent it. No vendor
+type names this: metering reads every upstream's stream the same way (`domain.ParseSplitUsage`).
+The last usage line is the running total, so each prompt counter it carries replaces the first
+line's: a prompt of 2831 with 2752 cached, where the larger of the two counts was 9813. A stream
+that ended before its last usage line, a client that left, has the estimate alone and is counted
+by it.

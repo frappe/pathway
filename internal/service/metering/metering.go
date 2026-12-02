@@ -145,11 +145,8 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 	}
 
 	bump("request_count", 1)
-	u, ok := domain.ParseUsage([]byte(rep.Usage))
 	// A first line with nothing to read (OpenAI's "usage":null chunks) is ignored.
-	if start, split := domain.ParseUsage([]byte(rep.UsageStart)); split {
-		u, ok = domain.MergeUsage(start, u), true
-	}
+	u, ok := domain.ParseSplitUsage([]byte(rep.UsageStart), []byte(rep.Usage))
 	if !ok {
 		return fields, true
 	}
