@@ -23,11 +23,23 @@ func (r routes) Get(ctx context.Context, model string) ([]domain.Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Route
-	if err := sonic.Unmarshal([]byte(raw), &out); err != nil {
+	return decodeTable(raw)
+}
+
+func decodeTable(raw string) ([]domain.Route, error) {
+	var table []domain.Route
+	if err := sonic.Unmarshal([]byte(raw), &table); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return table, nil
+}
+
+func deployKeys(models []string) []string {
+	redisKeys := make([]string, len(models))
+	for i, model := range models {
+		redisKeys[i] = "deploy:" + model
+	}
+	return redisKeys
 }
 
 // Models is every model with a placement, sorted: a walk of the whole keyspace, so only a push
@@ -45,11 +57,7 @@ func (r routes) Tables(ctx context.Context, models []string) (map[string][]domai
 	if len(models) == 0 {
 		return nil, nil
 	}
-	redisKeys := make([]string, len(models))
-	for i, model := range models {
-		redisKeys[i] = "deploy:" + model
-	}
-	values, err := r.rdb.MGet(ctx, redisKeys...).Result()
+	values, err := r.rdb.MGet(ctx, deployKeys(models)...).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -59,8 +67,8 @@ func (r routes) Tables(ctx context.Context, models []string) (map[string][]domai
 		if !held {
 			continue
 		}
-		var table []domain.Route
-		if err := sonic.Unmarshal([]byte(raw), &table); err != nil {
+		table, err := decodeTable(raw)
+		if err != nil {
 			return nil, err
 		}
 		if len(table) > 0 {
@@ -82,9 +90,5 @@ func (r routes) DeleteModels(ctx context.Context, models []string) error {
 	if len(models) == 0 {
 		return nil
 	}
-	redisKeys := make([]string, 0, len(models))
-	for _, m := range models {
-		redisKeys = append(redisKeys, "deploy:"+m)
-	}
-	return r.rdb.Del(ctx, redisKeys...).Err()
+	return r.rdb.Del(ctx, deployKeys(models)...).Err()
 }
