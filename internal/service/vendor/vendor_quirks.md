@@ -578,3 +578,18 @@ The last usage line is the running total, so each prompt counter it carries repl
 line's: a prompt of 2831 with 2752 cached, where the larger of the two counts was 9813. A stream
 that ended before its last usage line, a client that left, has the estimate alone and is counted
 by it.
+
+**A stream the client left.** Not handled: it is counted by the usage that arrived and by nothing
+else. Morph bills it all the same, by an estimate of its own: about one token per 3 characters of
+the prompt, and the output made so far. A prompt of 39,283 characters, about 2,850 tokens when
+its stream finishes, left after 40 frames (2026-12-02, three streams on each shape):
+
+| | The gateway counts | Morph bills |
+|---|---|---|
+| Anthropic shape | 9,820 input, the `message_start` estimate, and no output | 13,105 input and about 27 output |
+| OpenAI shape | nothing: no usage line had arrived | 13,105 input and about 73 output |
+
+The estimate was the same on both shapes and on two models. What Morph bills is its account usage,
+`GET https://api.morphllm.com/api/v1/account/usage`, by day and model, read before and after. A
+request that finishes is billed there as the gateway counts it, to the token (22 requests, both
+shapes, plain and streamed, the same day).
