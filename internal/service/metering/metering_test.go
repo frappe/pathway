@@ -492,32 +492,6 @@ func TestAPromptOfExactly272kIsNotAbove(t *testing.T) {
 	}
 }
 
-// An upstream whose input_tokens already holds its cache reads (Morph) is counted once: the prompt
-// as sent, the cached part beside it. Its stream opens with a part of the prompt and closes with
-// the whole (8887, then 47067, measured 2026-11-09), and the whole is what counts.
-func TestUsageFieldsWhereInputCountsTheCache(t *testing.T) {
-	usage := `{"usage":{"input_tokens":8057,"output_tokens":39,"cache_read_input_tokens":4480,"cache_creation_input_tokens":0}}`
-	fields, trusted := UsageFields(Report{Model: "glm", Usage: usage, InputCountsCache: true})
-	if !trusted {
-		t.Error("a consistent response was flagged")
-	}
-	for field, want := range map[string]int64{
-		"prompt_tokens": 8057, "cached_tokens": 4480, "completion_tokens": 39, "total_tokens": 8096,
-	} {
-		if fields[field] != want {
-			t.Errorf("%s = %d, want %d", field, fields[field], want)
-		}
-	}
-
-	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":8887,"output_tokens":0}}}`
-	last := `data: {"type":"message_delta","usage":{"input_tokens":47067,"output_tokens":1,` +
-		`"cache_read_input_tokens":8960,"cache_creation_input_tokens":0}}`
-	fields, _ = UsageFields(Report{Model: "glm", UsageStart: start, Usage: last, InputCountsCache: true})
-	if fields["prompt_tokens"] != 47067 || fields["cached_tokens"] != 8960 || fields["total_tokens"] != 47068 {
-		t.Errorf("a split stream: %v", fields)
-	}
-}
-
 // The first usage line carries what the last one left out; one with nothing to read is ignored.
 func TestUsageFieldsMergesTheFirstUsageLine(t *testing.T) {
 	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":66,"cache_read_input_tokens":2,` +
@@ -537,6 +511,26 @@ func TestUsageFieldsMergesTheFirstUsageLine(t *testing.T) {
 	fields, _ = UsageFields(Report{Model: "gpt", UsageStart: null, Usage: "data: " + openAIUsage})
 	if fields["prompt_tokens"] != 100 || fields["total_tokens"] != 120 {
 		t.Errorf("a null first line moved the counts: %v", fields)
+	}
+}
+
+// Morph's stream opens with a part of the prompt and no cache bucket, and closes with the rest
+// beside the cache read, as Anthropic counts it (4698, then 195 with 8704 read, measured
+// 2026-12-02). The prompt is the last line's sum, the 8899 its chat shape answers.
+func TestUsageFieldsOfAStreamThatOpensWithAPartOfThePrompt(t *testing.T) {
+	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":4698,"output_tokens":0}}}`
+	last := `data: {"type":"message_delta","usage":{"input_tokens":195,"output_tokens":18,` +
+		`"cache_read_input_tokens":8704,"cache_creation_input_tokens":0}}`
+	fields, trusted := UsageFields(Report{Model: "glm", UsageStart: start, Usage: last})
+	if !trusted {
+		t.Error("a consistent response was flagged")
+	}
+	for field, want := range map[string]int64{
+		"prompt_tokens": 8899, "cached_tokens": 8704, "completion_tokens": 18, "total_tokens": 8917,
+	} {
+		if fields[field] != want {
+			t.Errorf("%s = %d, want %d", field, fields[field], want)
+		}
 	}
 }
 
