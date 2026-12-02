@@ -90,6 +90,3 @@ func (base) Classify(status int, body []byte) string { return domain.FailureClas
 // Relay: the body as it came. Responses are not rewritten; a vendor that writes something the
 // shape does not would wrap the reader here.
 func (base) Relay(_ int, _ bool, body io.ReadCloser) io.ReadCloser { return body }
-
-// FirstUsageIsEstimate: a count, as Anthropic's message_start carries.
-func (base) FirstUsageIsEstimate() bool { return false }

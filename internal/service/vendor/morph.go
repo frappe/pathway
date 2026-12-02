@@ -14,11 +14,6 @@ type morph struct{ base }
 
 func (morph) Quirks() []string { return []string{"name_output_cap", "fold_tool_changes"} }
 
-// FirstUsageIsEstimate: the `message_start` of Morph's /v1/messages stream carries an estimate off
-// the prompt's length, with no cache bucket: 9813 for a prompt its last event and its plain answer
-// both count as 2831, and 4698 for one of 8899 (2026-12-02).
-func (morph) FirstUsageIsEstimate() bool { return true }
-
 // DroppedFields: the tags of Morph's run scheduler, under both names it reads each by. Requests
 // that share a run id are scheduled as one run and a `run_final` call releases it, and every team
 // here dials Morph with one key, so one team's id could be another's. Its reference reads them

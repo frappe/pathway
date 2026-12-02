@@ -518,11 +518,11 @@ func TestUsageFieldsMergesTheFirstUsageLine(t *testing.T) {
 // count beside the cache read (9813, then 79 with 2752 read, for a prompt its plain answer counts
 // as 2831, measured 2026-12-02). The last line's count is the prompt; a stream that ended before
 // it has the estimate alone.
-func TestUsageFieldsWhereTheFirstUsageIsAnEstimate(t *testing.T) {
+func TestUsageFieldsOfAStreamThatOpensWithAnEstimate(t *testing.T) {
 	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":9813,"output_tokens":0}}}`
 	last := `data: {"type":"message_delta","usage":{"input_tokens":79,"output_tokens":64,` +
 		`"cache_read_input_tokens":2752,"cache_creation_input_tokens":0}}`
-	fields, trusted := UsageFields(Report{Model: "glm", UsageStart: start, Usage: last, FirstUsageIsEstimate: true})
+	fields, trusted := UsageFields(Report{Model: "glm", UsageStart: start, Usage: last})
 	if !trusted {
 		t.Error("a consistent response was flagged")
 	}
@@ -534,7 +534,7 @@ func TestUsageFieldsWhereTheFirstUsageIsAnEstimate(t *testing.T) {
 		}
 	}
 
-	fields, _ = UsageFields(Report{Model: "glm", UsageStart: start, FirstUsageIsEstimate: true})
+	fields, _ = UsageFields(Report{Model: "glm", Usage: start})
 	if fields["prompt_tokens"] != 9813 || fields["total_tokens"] != 9813 {
 		t.Errorf("a stream that ended before its last usage line: %v", fields)
 	}

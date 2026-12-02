@@ -344,6 +344,49 @@ func TestACutStreamKeepsItsLastWholeUsageFrame(t *testing.T) {
 	}
 }
 
+// An upstream may report its running count on more than one message_delta. A messages stream cut
+// midway is then counted by the newest of them that arrived whole: its output, and its prompt
+// where it carries one, else the prompt of message_start.
+func TestACutMessagesStreamIsCountedByItsNewestUsageLine(t *testing.T) {
+	const start = "event: message_start\n" + `data: {"type":"message_start","message":{"usage":` +
+		`{"input_tokens":100,"cache_read_input_tokens":40,"output_tokens":1}}}` + "\n\n"
+	delta := func(usage string) string {
+		return "event: message_delta\n" +
+			`data: {"type":"message_delta","delta":{"stop_reason":null},"usage":` + usage + "}\n\n"
+	}
+	for name, tc := range map[string]struct {
+		deltas [2]string
+		want   domain.Usage
+	}{
+		"the running output alone": {
+			[2]string{`{"output_tokens":9}`, `{"output_tokens":20}`},
+			domain.Usage{Prompt: 140, Completion: 20, Total: 160, Cached: 40},
+		},
+		"the running prompt as well": {
+			[2]string{
+				`{"input_tokens":100,"cache_read_input_tokens":40,"output_tokens":9}`,
+				`{"input_tokens":300,"cache_read_input_tokens":40,"output_tokens":20}`,
+			},
+			domain.Usage{Prompt: 340, Completion: 20, Total: 360, Cached: 40},
+		},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, start+delta(tc.deltas[0])+delta(tc.deltas[1])+
+				"event: message_delta\n"+`data: {"type":"message_delta","usage":{"output_to`)
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}))
+		t.Cleanup(server.Close)
+
+		out := forward(New(Options{}, quiet()), server.URL, false)
+		got, ok := domain.ParseSplitUsage([]byte(out.UsageStart), []byte(out.Usage))
+		if out.Cut != domain.CutUpstream || !ok || got != tc.want {
+			t.Errorf("%s: cut %q, got %+v ok=%v, want %+v", name, out.Cut, got, ok, tc.want)
+		}
+	}
+}
+
 // A client sees only what it needs of an upstream's headers. A vendor's ids, cookies, rate limits
 // and our own ingress's headers stop at the gateway.
 func TestOnlyTheRelayedHeadersReachTheClient(t *testing.T) {

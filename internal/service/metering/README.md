@@ -21,14 +21,20 @@ logprobs, still meters.
 
 The first such line is kept beside the last, because an Anthropic stream splits its counts:
 `message_start` carries the prompt and its cache buckets, `message_delta` the output. The two are
-merged field by field, the larger winning (`domain.MergeUsage`), and `Total` is raised to
-`Prompt + Completion`. A first line with nothing to read, such as OpenAI's `"usage":null` chunks,
-is ignored. First and last only: a vendor that splits three ways needs a per-event merge.
+read as one (`domain.ParseSplitUsage`), the last line being the upstream's running total:
 
-A vendor's first line may hold an estimate and not a count. Morph's `message_start` does, and the
-estimate can read above the prompt, so its type says so (`vendor.Response.FirstUsageIsEstimate`,
-carried on the report): the last line is then taken alone, and the first counts only for a stream
-that ended before its last line, a client that left.
+- A prompt counter the last line carries replaces the first line's. One it leaves out keeps the
+  first line's.
+- A last line that counts no prompt, its prompt counters absent or all zero, leaves the first
+  line's prompt whole. Anthropic's own last line carries the output alone.
+- Every other count is the larger of the two, and `Total` is raised to `Prompt + Completion`.
+
+The larger of each prompt counter is not the prompt. Morph's first line is an estimate that can
+read above the count, and a first line can hold the whole prompt where the last one splits the
+cache read out of it. A first line with nothing to read, such as OpenAI's `"usage":null` chunks,
+is ignored. A stream that ended before its last line, a client that left, has the first line
+alone and is counted by it. First and last only: a vendor that splits three ways needs a
+per-event merge.
 
 The upstream is never asked to compress: `Accept-Encoding` is dropped on the way out, since a
 gzip body is one the tee cannot read and the request would meter as zero tokens.

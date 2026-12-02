@@ -200,17 +200,95 @@ func TestParseUsageDurationDoesNotShadowTokens(t *testing.T) {
 	}
 }
 
-// An Anthropic stream: the prompt and its cache buckets on message_start, the output on
-// message_delta. Merged, the request is whole.
-func TestMergeUsageOfASplitAnthropicStream(t *testing.T) {
-	start, _ := ParseUsage([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":66,` +
+// The last usage line of a response is the upstream's running total: a prompt counter it carries
+// replaces the first line's, one it leaves out keeps the first's, and a last line that counts no
+// prompt leaves the first's whole. The Morph, DeepSeek and Baseten lines were measured 2026-12-02.
+func TestParseSplitUsage(t *testing.T) {
+	const anthropicStart = `data: {"type":"message_start","message":{"usage":{"input_tokens":66,` +
 		`"cache_read_input_tokens":2,"cache_creation_input_tokens":5,` +
-		`"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3},"output_tokens":1}}}`))
-	delta, _ := ParseUsage([]byte(`data: {"type":"message_delta","usage":{"output_tokens":26}}`))
-
-	want := Usage{Prompt: 73, Completion: 26, Total: 99, Cached: 2, CacheWrite: 5, CacheWrite1h: 3}
-	if got := MergeUsage(start, delta); got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+		`"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3},"output_tokens":1}}}`
+	for name, tc := range map[string]struct {
+		first, last string
+		want        Usage
+	}{
+		"anthropic: the prompt on the first line, the output on the last": {
+			anthropicStart, `data: {"type":"message_delta","usage":{"output_tokens":26}}`,
+			Usage{Prompt: 73, Completion: 26, Total: 99, Cached: 2, CacheWrite: 5, CacheWrite1h: 3},
+		},
+		"a last line whose prompt counters are all zero": {
+			anthropicStart,
+			`data: {"type":"message_delta","usage":{"input_tokens":0,"cache_read_input_tokens":0,"output_tokens":26}}`,
+			Usage{Prompt: 73, Completion: 26, Total: 99, Cached: 2, CacheWrite: 5, CacheWrite1h: 3},
+		},
+		"a last line that carries input_tokens alone": {
+			anthropicStart, `data: {"type":"message_delta","usage":{"input_tokens":70,"output_tokens":26}}`,
+			Usage{Prompt: 77, Completion: 26, Total: 103, Cached: 2, CacheWrite: 5, CacheWrite1h: 3},
+		},
+		"a prompt that grew after the first line (a tool run by the vendor)": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":2679,` +
+				`"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":3}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":10682,"cache_creation_input_tokens":0,` +
+				`"cache_read_input_tokens":0,"output_tokens":510}}`,
+			Usage{Prompt: 10682, Completion: 510, Total: 11192},
+		},
+		"morph: a first line that is an estimate and reads high": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":9813,"output_tokens":0}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":79,"output_tokens":64,` +
+				`"cache_read_input_tokens":2752,"cache_creation_input_tokens":0}}`,
+			Usage{Prompt: 2831, Completion: 64, Total: 2895, Cached: 2752},
+		},
+		"morph: a first line that is an estimate and reads low": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":4698,"output_tokens":0}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":195,"output_tokens":18,` +
+				`"cache_read_input_tokens":8704,"cache_creation_input_tokens":0}}`,
+			Usage{Prompt: 8899, Completion: 18, Total: 8917, Cached: 8704},
+		},
+		"a first line with the whole prompt, the cache read split out on the last": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":20532,` +
+				`"cache_read_input_tokens":0,"output_tokens":0}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":0,"output_tokens":7,"cache_read_input_tokens":20532}}`,
+			Usage{Prompt: 20532, Completion: 7, Total: 20539, Cached: 20532},
+		},
+		"deepseek: both lines whole": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":159,` +
+				`"cache_creation_input_tokens":0,"cache_read_input_tokens":2688,"output_tokens":0}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":159,"cache_creation_input_tokens":0,` +
+				`"cache_read_input_tokens":2688,"output_tokens":13}}`,
+			Usage{Prompt: 2847, Completion: 13, Total: 2860, Cached: 2688},
+		},
+		"baseten: both lines whole": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":2831,"output_tokens":1,` +
+				`"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}`,
+			`data: {"type":"message_delta","usage":{"input_tokens":2831,"output_tokens":10,` +
+				`"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}`,
+			Usage{Prompt: 2831, Completion: 10, Total: 2841},
+		},
+		"usage on every chunk of a chat stream": {
+			`data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":1,"total_tokens":21}}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":50,"total_tokens":70,` +
+				`"prompt_tokens_details":{"cached_tokens":16}}}`,
+			Usage{Prompt: 20, Completion: 50, Total: 70, Cached: 16},
+		},
+		"a first line with nothing to read": {
+			`data: {"choices":[{"delta":{"content":"hi"}}],"usage":null}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}`,
+			Usage{Prompt: 9, Completion: 3, Total: 12},
+		},
+		"a stream that ended before its last line": {
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":9813,"output_tokens":0}}}`, ``,
+			Usage{Prompt: 9813, Total: 9813},
+		},
+		"one usage line": {
+			``, `{"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}`,
+			Usage{Prompt: 9, Completion: 3, Total: 12},
+		},
+	} {
+		if got, ok := ParseSplitUsage([]byte(tc.first), []byte(tc.last)); !ok || got != tc.want {
+			t.Errorf("%s: got %+v ok=%v, want %+v", name, got, ok, tc.want)
+		}
+	}
+	if _, ok := ParseSplitUsage([]byte(`{"usage":null}`), []byte(`{"text":"hi"}`)); ok {
+		t.Error("usage found where neither line carries one")
 	}
 }
 

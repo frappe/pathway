@@ -3,6 +3,7 @@ package domain
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"math"
 
 	"github.com/bytedance/sonic"
@@ -37,6 +38,40 @@ type Usage struct {
 // response the tee truncated, in either key dialect. ok=false when no token fields are present — a
 // streaming chunk before the final frame.
 func ParseUsage(raw []byte) (Usage, bool) {
+	return usageFrom(usageObject(raw))
+}
+
+// ParseSplitUsage reads one request's usage off the first and the last usage line of its response.
+// The last line is the upstream's running total: a prompt counter it carries replaces the first
+// line's, and one it leaves out keeps the first's. A last line that counts no prompt, as
+// Anthropic's own does (the output alone), leaves the first line's prompt whole. Every other count
+// is the larger of the two, and Total is raised to Prompt + Completion. Not the larger of each
+// prompt counter: a first line can read above the prompt (Morph's is an estimate), or hold the
+// whole prompt where the last splits the cache read out of it.
+func ParseSplitUsage(first, last []byte) (Usage, bool) {
+	merged, final := usageObject(first), usageObject(last)
+	start, split := usageFrom(merged)
+	end, ok := usageFrom(final)
+	if !split {
+		return end, ok
+	}
+	if !ok {
+		return start, true
+	}
+	if end.Prompt > 0 {
+		maps.Copy(merged, final)
+	}
+	u, _ := usageFrom(merged)
+	u.Completion = max(start.Completion, end.Completion)
+	u.CompletionAudio = max(start.CompletionAudio, end.CompletionAudio)
+	u.Seconds = max(start.Seconds, end.Seconds)
+	u.Total = max(u.Total, u.Prompt+u.Completion)
+	return u, true
+}
+
+// usageObject finds the usage object of a line: under its "usage" key, the line itself when it is
+// a bare one, else the last one a deeper or truncated line holds. nil when the line holds none.
+func usageObject(raw []byte) map[string]json.RawMessage {
 	raw = TrimSSE(raw)
 	var m map[string]json.RawMessage
 	if sonic.Unmarshal(raw, &m) == nil {
@@ -47,42 +82,23 @@ func ParseUsage(raw []byte) (Usage, bool) {
 				m = um
 			}
 		}
-		if u, ok := usageFrom(m); ok {
-			return u, true
+		if _, ok := usageFrom(m); ok {
+			return m
 		}
 	}
-	return lastUsage(raw)
+	return lastUsageObject(raw)
 }
 
-// MergeUsage folds two usage reports of one request into one: the larger of each field, because
-// counts only grow within a request, then Total raised to Prompt + Completion. An Anthropic stream
-// reports the prompt on its first event and the output on its last.
-func MergeUsage(a, b Usage) Usage {
-	u := Usage{
-		Prompt:          max(a.Prompt, b.Prompt),
-		Completion:      max(a.Completion, b.Completion),
-		Total:           max(a.Total, b.Total),
-		Cached:          max(a.Cached, b.Cached),
-		CacheWrite:      max(a.CacheWrite, b.CacheWrite),
-		CacheWrite1h:    max(a.CacheWrite1h, b.CacheWrite1h),
-		Audio:           max(a.Audio, b.Audio),
-		CompletionAudio: max(a.CompletionAudio, b.CompletionAudio),
-		Seconds:         max(a.Seconds, b.Seconds),
-	}
-	u.Total = max(u.Total, u.Prompt+u.Completion)
-	return u
-}
-
-// lastUsage recovers usage from a line the tee cut at the front — no longer a document, but the
-// usage object at its tail is whole — or one that nests it deeper. Backwards, because the real one
-// is last. The ':' skips a token whose TEXT is "usage": a bare value is followed by ',' or '}', and
-// inside a string the quotes arrive escaped and never match.
-func lastUsage(raw []byte) (Usage, bool) {
+// lastUsageObject recovers the usage object from a line the tee cut at the front — no longer a
+// document, but the usage object at its tail is whole — or one that nests it deeper. Backwards,
+// because the real one is last. The ':' skips a token whose TEXT is "usage": a bare value is
+// followed by ',' or '}', and inside a string the quotes arrive escaped and never match.
+func lastUsageObject(raw []byte) map[string]json.RawMessage {
 	key := []byte(`"usage"`)
 	for end := len(raw); ; {
 		at := bytes.LastIndex(raw[:end], key)
 		if at < 0 {
-			return Usage{}, false
+			return nil
 		}
 		end = at
 		value, isKey := bytes.CutPrefix(bytes.TrimLeft(raw[at+len(key):], " \t\r\n"), []byte(":"))
@@ -94,8 +110,8 @@ func lastUsage(raw []byte) (Usage, bool) {
 		if json.NewDecoder(bytes.NewReader(value)).Decode(&object) != nil {
 			continue
 		}
-		if u, ok := usageFrom(object); ok {
-			return u, true
+		if _, ok := usageFrom(object); ok {
+			return object
 		}
 	}
 }

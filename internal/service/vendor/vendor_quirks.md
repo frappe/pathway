@@ -572,8 +572,9 @@ Its plain answer and its chat shape count the same prompt as 2831. The estimate 
 4698 for a prompt of 8899. DeepSeek's and Baseten's Anthropic fronts carry the count on both
 events.
 
-**The reading.** Nothing is rewritten: the stream reaches the caller as Morph sent it. Morph's type
-says `FirstUsageIsEstimate`, and metering takes the last usage line alone: a prompt of 2831 with
-2752 cached, where the larger of the two counts was 9813. A stream that ended before its last
-usage line, a client that left, has the estimate alone and is counted by it. Not a quirk a row
-switches off: it is how the vendor counts, not a rewrite of the request.
+**The reading.** Nothing is rewritten: the stream reaches the caller as Morph sent it. No vendor
+type names this: metering reads every upstream's stream the same way (`domain.ParseSplitUsage`).
+The last usage line is the running total, so each prompt counter it carries replaces the first
+line's: a prompt of 2831 with 2752 cached, where the larger of the two counts was 9813. A stream
+that ended before its last usage line, a client that left, has the estimate alone and is counted
+by it.
