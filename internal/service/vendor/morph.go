@@ -14,12 +14,6 @@ type morph struct{ base }
 
 func (morph) Quirks() []string { return []string{"name_output_cap", "fold_tool_changes"} }
 
-// InputCountsCache: Morph's /v1/messages counts a cache read inside `input_tokens`, as its chat
-// shape does inside `prompt_tokens`. One request sent twice answered `input_tokens` 8057 both
-// times, `cache_read_input_tokens` 0 and then 4480 (2026-11-17); Anthropic would have answered 3577
-// the second time. It reports no cache write.
-func (morph) InputCountsCache() bool { return true }
-
 // DroppedFields: the tags of Morph's run scheduler, under both names it reads each by. Requests
 // that share a run id are scheduled as one run and a `run_final` call releases it, and every team
 // here dials Morph with one key, so one team's id could be another's. Its reference reads them
