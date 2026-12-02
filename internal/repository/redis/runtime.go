@@ -68,14 +68,15 @@ func (f inFlight) Counts(ctx context.Context, engineURLs []string) ([]int, error
 }
 
 // PickState is one round trip: the counts, and one MGET over the session's pin and every engine's
-// failure count. A missing or unparseable count is 0, which reads as healthy.
+// failure count. A missing or unparseable count is 0, which reads as healthy. The pin's key goes
+// last, so each count sits at its engine's index.
 func (f inFlight) PickState(ctx context.Context, session string, engineURLs []string) (repository.PickState, error) {
-	redisKeys := make([]string, 0, len(engineURLs)+1)
+	redisKeys := make([]string, len(engineURLs), len(engineURLs)+1)
+	for i, engineURL := range engineURLs {
+		redisKeys[i] = healthKey(engineURL)
+	}
 	if session != "" {
 		redisKeys = append(redisKeys, "sticky:"+session)
-	}
-	for _, engineURL := range engineURLs {
-		redisKeys = append(redisKeys, healthKey(engineURL))
 	}
 	if len(redisKeys) == 0 {
 		return repository.PickState{}, nil
@@ -92,14 +93,12 @@ func (f inFlight) PickState(ctx context.Context, session string, engineURLs []st
 	}
 	values := read.Val()
 	state := repository.PickState{InFlight: cardCounts(cards), Failures: make([]int, len(engineURLs))}
-	if session != "" {
-		state.Sticky, _ = values[0].(string)
-		values = values[1:]
+	for i := range engineURLs {
+		text, _ := values[i].(string)
+		state.Failures[i], _ = strconv.Atoi(text)
 	}
-	for i, value := range values {
-		if text, held := value.(string); held {
-			state.Failures[i], _ = strconv.Atoi(text)
-		}
+	if session != "" {
+		state.Sticky, _ = values[len(engineURLs)].(string)
 	}
 	return state, nil
 }
