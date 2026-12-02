@@ -63,9 +63,16 @@ type Route struct {
 	// row we run — vLLM answers both surfaces natively — and NOTHING on a provider: a vendor row
 	// without a dialect is malformed, so it serves no path rather than a guessed one.
 	Dialect string `json:"dialect"`
-	// Pricing is the sell price in force, stamped on every row of the model. Absent on an unpriced
-	// model: such a request costs 0, and the control plane's pull is where that shows up.
+	// Pricing is the sell price in force, stamped on every row of the model. Absent on an ingress's
+	// own rows, which meter nothing; a gateway serves no row without one (IsPriced).
 	Pricing *Pricing `json:"pricing,omitempty"`
+}
+
+// IsPriced reports whether a request to this row can be charged: its pricing has an id to tag what
+// it counts and a counter table to count under. A pricing whose rates are all 0 is priced — free
+// is the control plane's to say, by pushing one.
+func (r Route) IsPriced() bool {
+	return r.Pricing != nil && r.Pricing.ID != "" && len(r.Pricing.Counters) > 0
 }
 
 // Pricing is one Model Pricing as the control plane pushed it: its id, which tags every counter it

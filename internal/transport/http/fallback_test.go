@@ -339,7 +339,7 @@ func TestAVendorFallbackAnswersUnderItsOwnName(t *testing.T) {
 	f.store.Groups["acme"].Models["deepseek/chat"] = true
 	f.store.Routes["deepseek/chat"] = []domain.Route{{
 		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true, Vendor: "deepseek",
-		Kind: "provider", Dialect: "openai", UpstreamModel: "deepseek-chat",
+		Kind: "provider", Dialect: "openai", UpstreamModel: "deepseek-chat", Pricing: free,
 	}}
 	resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[],"fallbacks":["deepseek/chat"]}`)
 
@@ -471,7 +471,7 @@ func TestAFallbackBehindAnIngressIsAskedForByName(t *testing.T) {
 	f.store.Groups["acme"].Models["backup"] = true
 	f.store.Routes["backup"] = []domain.Route{{
 		EngineURL: f.engine.URL + "/ingress", InternalKey: "ingress-key", Healthy: true,
-		Deployment: "ING-1", Server: "ING-1", Kind: "ingress",
+		Deployment: "ING-1", Server: "ING-1", Kind: "ingress", Pricing: free,
 	}}
 	resp := f.post("/openai/v1/chat/completions", fallbackBody)
 
@@ -542,7 +542,7 @@ func TestAFallbackIsSentTheFieldsItsVendorTakes(t *testing.T) {
 	vendorRoute := func(vendor, url string) []domain.Route {
 		return []domain.Route{{
 			EngineURL: url, InternalKey: "vendor-key", Healthy: true, Vendor: vendor,
-			Kind: "provider", Dialect: "openai", UpstreamModel: "upstream-" + vendor,
+			Kind: "provider", Dialect: "openai", UpstreamModel: "upstream-" + vendor, Pricing: free,
 		}}
 	}
 	f.store.Groups["acme"].Models["deepseek/chat"] = true
@@ -574,7 +574,7 @@ func TestAFallbackThatCannotServeIsPassedOver(t *testing.T) {
 	f.store.Groups["acme"].Models["claude"] = true
 	f.store.Routes["claude"] = []domain.Route{{
 		EngineURL: backup.url, InternalKey: "k", Healthy: true, Vendor: "anthropic",
-		Kind: "provider", Dialect: "anthropic",
+		Kind: "provider", Dialect: "anthropic", Pricing: free,
 	}}
 	resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[],"fallbacks":["claude","backup"]}`)
 	if resp.Code != http.StatusOK || resp.Header().Get("X-Grove-Fallback") != "backup" {

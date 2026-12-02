@@ -49,7 +49,7 @@ type Service struct {
 	limits repository.Limits
 	health repository.Health
 	log    *slog.Logger
-	warned sync.Map // models whose cache buckets were once seen exceeding the prompt; pricings pushed without a table
+	warned sync.Map // models whose cache buckets were once seen exceeding the prompt
 	// Spool keeps what the store refused, for replay once it answers. Nil keeps nothing.
 	Spool *Spool
 	// Now is the clock the limit windows are read off. A field so a test can move it.
@@ -92,13 +92,6 @@ func (s *Service) Record(ctx context.Context, rep Report) {
 	if !trusted {
 		if _, seen := s.warned.LoadOrStore(rep.Model, true); !seen {
 			s.log.Warn("cache buckets exceed the prompt; counted as plain", "rid", rep.RequestID, "model", rep.Model)
-		}
-	}
-	if rep.Pricing != nil && len(rep.Pricing.Counters) == 0 {
-		// The control plane always pushes one; a pricing without it prices nothing, which the pull
-		// would read as a free request. Say so, once per pricing.
-		if _, seen := s.warned.LoadOrStore("pricing:"+rep.Pricing.ID, true); !seen {
-			s.log.Error("pricing carries no counter table; nothing priced", "rid", rep.RequestID, "pricing", rep.Pricing.ID, "model", rep.Model)
 		}
 	}
 	cost := PricedFields(fields, rep.Pricing)

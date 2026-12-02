@@ -29,7 +29,7 @@ func providerFixtureAnswering(t *testing.T, engineHandler http.HandlerFunc) *fix
 	f.store.Routes["anthropic/claude-4-5"] = []domain.Route{{
 		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
 		Vendor: "anthropic", Kind: "provider", Dialect: "anthropic",
-		UpstreamModel: "claude-sonnet-4-5-20250929",
+		UpstreamModel: "claude-sonnet-4-5-20250929", Pricing: free,
 	}}
 	return f
 }
@@ -75,7 +75,7 @@ func TestAnAnthropicFrontThatReadsABearerGetsOne(t *testing.T) {
 	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("baseten/flash")}
 	f.store.Routes["baseten/flash"] = []domain.Route{{
 		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
-		Vendor: "baseten", Kind: "provider", Dialect: "anthropic",
+		Vendor: "baseten", Kind: "provider", Dialect: "anthropic", Pricing: free,
 	}}
 	f.post("/anthropic/v1/messages", `{"model":"baseten/flash","max_tokens":16}`)
 
@@ -94,7 +94,7 @@ func TestTheCallerIsToldWhatTheGatewayChanged(t *testing.T) {
 	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("openai/luna")}
 	f.store.Routes["openai/luna"] = []domain.Route{{
 		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
-		Vendor: "openai", Kind: "provider", Dialect: "openai", UpstreamModel: "luna",
+		Vendor: "openai", Kind: "provider", Dialect: "openai", UpstreamModel: "luna", Pricing: free,
 	}}
 	resp := f.post("/openai/v1/chat/completions", `{"model":"openai/luna","tools":[{"type":"function","function":{"name":"a"}}]}`)
 
@@ -119,7 +119,7 @@ func TestTheRowSwitchesAQuirkOffForOneModel(t *testing.T) {
 	f.store.Routes["openai/chat"] = []domain.Route{{
 		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
 		Vendor: "openai", Kind: "provider", Dialect: "openai", UpstreamModel: "chat",
-		SkipQuirks: []string{"unreason_with_tools", "default_sampling"},
+		SkipQuirks: []string{"unreason_with_tools", "default_sampling"}, Pricing: free,
 	}}
 	resp := f.post("/openai/v1/chat/completions", `{"model":"openai/chat","temperature":0.2,"tools":[{"type":"function","function":{"name":"a"}}]}`)
 
@@ -245,6 +245,7 @@ func TestAToolTheVendorRunsIsRefusedBeforeTheDial(t *testing.T) {
 			f.store.Routes["openai/luna"] = []domain.Route{{
 				EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
 				Vendor: "openai", Kind: "provider", Dialect: "openai", DeniedTools: []string{"web_search_options"},
+				Pricing: free,
 			}}
 			resp := f.post(c.path, c.body)
 
@@ -272,9 +273,9 @@ func TestADualFrontVendorRoutesEachSurfaceToItsOwnFront(t *testing.T) {
 	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("qwen3-4b,kimi/k2")}
 	f.store.Routes["kimi/k2"] = []domain.Route{
 		{EngineURL: f.engine.URL + "/root", InternalKey: "kimi-key", Healthy: true, OutputModalities: []string{"text"},
-			Vendor: "kimi", Kind: "provider", Dialect: "openai", UpstreamModel: "k2"},
+			Vendor: "kimi", Kind: "provider", Dialect: "openai", UpstreamModel: "k2", Pricing: free},
 		{EngineURL: f.engine.URL + "/anthropic", InternalKey: "kimi-key", Healthy: true, OutputModalities: []string{"text"},
-			Vendor: "kimi", Kind: "provider", Dialect: "anthropic", UpstreamModel: "k2"},
+			Vendor: "kimi", Kind: "provider", Dialect: "anthropic", UpstreamModel: "k2", Pricing: free},
 	}
 
 	if resp := f.post("/anthropic/v1/messages", `{"model":"kimi/k2"}`); resp.Code != http.StatusOK {

@@ -60,6 +60,10 @@ type fixture struct {
 	seen    *engineRecord
 }
 
+// free is a pricing that charges nothing: what a route needs to be served at all
+// (domain.Route.IsPriced) in a test that is not about cost.
+var free = &domain.Pricing{ID: "mp-free", Counters: domain.CounterTable{{Name: "request_count", Divisor: 1}}}
+
 func newFixture(t *testing.T, engineHandler http.HandlerFunc) *fixture {
 	t.Helper()
 	seen := &engineRecord{}
@@ -88,7 +92,7 @@ func newFixture(t *testing.T, engineHandler http.HandlerFunc) *fixture {
 	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("qwen3-4b")}
 	store.Routes["qwen3-4b"] = []domain.Route{{
 		EngineURL: engine.URL + "/e/md1", InternalKey: "engine-key",
-		Healthy: true, Deployment: "MD-00007", Server: "INF-1", Kind: "direct",
+		Healthy: true, Deployment: "MD-00007", Server: "INF-1", Kind: "direct", Pricing: free,
 	}}
 
 	return &fixture{t: t, store: store, engine: engine, seen: seen, handler: buildHandler(t, store, config.Config{}, 0)}
@@ -269,7 +273,7 @@ func TestAVendorCacheKeyIsTheAuthenticatedTeam(t *testing.T) {
 		f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet(vendor + "/chat")}
 		f.store.Routes[vendor+"/chat"] = []domain.Route{{
 			EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true,
-			Vendor: vendor, Kind: "provider", Dialect: "openai", UpstreamModel: "chat",
+			Vendor: vendor, Kind: "provider", Dialect: "openai", UpstreamModel: "chat", Pricing: free,
 		}}
 		f.post("/openai/v1/chat/completions", `{"model":"`+vendor+`/chat","messages":[]}`)
 
@@ -565,6 +569,26 @@ func TestModelsIsAnsweredByTheGateway(t *testing.T) {
 	}
 	if len(list.Data) != 1 || list.Data[0].ID != "qwen3-4b" {
 		t.Errorf("models = %v, want just the entitled one", list.Data)
+	}
+}
+
+// A model whose pricing has not reached this gateway is neither served nor listed: served, it
+// would be free.
+func TestAnUnpricedModelIsNeitherServedNorListed(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{}`))
+	f.store.Routes["qwen3-4b"][0].Pricing = nil
+
+	resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[]}`)
+	if resp.Code != http.StatusServiceUnavailable || f.seen.path != "" {
+		t.Errorf("status = %d, engine saw %q; want a 503 and no dial", resp.Code, f.seen.path)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "qwen3-4b") {
+		t.Errorf("model list = %d %s, want it without the unpriced model", w.Code, w.Body)
 	}
 }
 

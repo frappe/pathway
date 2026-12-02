@@ -69,8 +69,8 @@ bucket the response fills — `prompt_tokens` (the whole prompt), `cached_tokens
 threshold (`base`, `min_prompt_tokens`), today the four `*_above_272k` counters. The bucket → root
 mapping is code (`metering.UsageFields`); everything else about a counter is the pushed row. A
 pricing pushed without a table, or no pricing at all, is an empty table: every bucket is counted
-under its root and nothing is priced — the control plane always pushes one, so a pricing without
-it is logged once as an error.
+under its root and nothing is priced — which a gateway never meters, since routing serves no row
+without both (see [Routing](../routing/README.md)).
 
 Counting records what the vendor reports; charging subtracts (`CounterTable.Cost`). A counter's rate
 is charged on what its parts left of it, and each part at its own rate, so a token bills once. A root
@@ -111,8 +111,7 @@ root (a vendor fee reported in `usage`) is one parser line that fills its bucket
 **Cost lands with its counters, tagged by the pricing that charged it.** The route carries the
 pricing in force; a price change lands with the push that carries it, and a request is charged by
 the pricing its gateway held. One Lua script per request: HINCRBY every counter, each priced counter again as `p:<pricing id>:<counter>`,
-then `cost` and `p:<pricing id>:cost` — Σ counter × rate, nano-USD, truncated per counter, 0 on an
-unpriced route — then `HINCRBY key:<hash> spent:<YYYY-MM> cost` (the UTC month the request lands
+then `cost` and `p:<pricing id>:cost` — Σ counter × rate, nano-USD, truncated per counter — then `HINCRBY key:<hash> spent:<YYYY-MM> cost` (the UTC month the request lands
 in; `spent:total` for a key whose `budget_window` is `total`) and `HSET key_spent key_balance` (`budget − spent`, negative once overspent; last writer wins)
 on the usage hash. The pull prices each `p:<pricing id>` group with that same pricing's table, so
 the two sides can only disagree when they hold different rates for one pricing id. A drain therefore never sees a counter without its cost, or a cost without the spend it

@@ -20,9 +20,9 @@ func New(routes repository.Routes) *Service {
 }
 
 // ForIdentity is the models this key may use on a surface: those its groups and its own allow/deny
-// resolve to (domain.CanUse, the inference path's own decision) that have a placement natively
-// answering the dialect. Access fails closed, so only a name the key holds can pass, and the store
-// is asked for those tables alone, in one read.
+// resolve to (domain.CanUse, the inference path's own decision) that have a priced placement
+// natively answering the dialect. Access fails closed, so only a name the key holds can pass, and
+// the store is asked for those tables alone, in one read.
 func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialect string) ([]string, error) {
 	held := map[string]bool{}
 	for _, names := range []map[string]bool{id.Grant.Models, id.Key.Allow} {
@@ -38,7 +38,9 @@ func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialec
 	}
 	out := make([]string, 0, len(tables))
 	for _, model := range slices.Sorted(maps.Keys(tables)) {
-		if slices.ContainsFunc(tables[model], func(route domain.Route) bool { return route.SpeaksDialect(dialect) }) {
+		if slices.ContainsFunc(tables[model], func(route domain.Route) bool {
+			return route.IsPriced() && route.SpeaksDialect(dialect)
+		}) {
 			out = append(out, model)
 		}
 	}

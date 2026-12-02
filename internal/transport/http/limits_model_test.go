@@ -356,7 +356,7 @@ func runLimitSequence(t *testing.T, repos repository.Store, seed int64, steps in
 		}
 		keys = append(keys, key)
 	}
-	s.seed(map[string]http.HandlerFunc{"m1": answer, "m2": answer, "m3": answer}, nil, teams, pushed)
+	s.seed(map[string]http.HandlerFunc{"m1": answer, "m2": answer, "m3": answer}, free, teams, pushed)
 
 	model := limitModel{counts: map[string]int64{}}
 	jumps := []time.Duration{time.Second, 7 * time.Second, 50 * time.Second, 61 * time.Second, time.Hour, 25 * time.Hour, 31 * 24 * time.Hour}

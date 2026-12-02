@@ -58,7 +58,7 @@ func realtimeStore(t *testing.T, engineURL, output string) *memory.Store {
 	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("nemotron-asr")}
 	store.Routes["nemotron-asr"] = []domain.Route{{
 		EngineURL: engineURL, Healthy: true, Deployment: "pod-1",
-		Kind: "direct", OutputModalities: []string{output},
+		Kind: "direct", OutputModalities: []string{output}, Pricing: free,
 	}}
 	return store
 }
