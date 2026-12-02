@@ -103,6 +103,10 @@ type Response interface {
 	// Relay wraps the body on its way to the client, after usage was read off the raw bytes and
 	// before the model id is swapped back. The body as it came when nothing differs.
 	Relay(status int, stream bool, body io.ReadCloser) io.ReadCloser
+	// FirstUsageIsEstimate says the first usage line of a stream holds an estimate of the prompt
+	// and not a count. Metering then takes the last line alone, and the first only for a stream
+	// that ended before its last.
+	FirstUsageIsEstimate() bool
 }
 
 // Header is what a response's headers answer. net/http's Header satisfies it; this package may not

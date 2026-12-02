@@ -27,6 +27,9 @@ type Report struct {
 	Usage string
 	// UsageStart is the first usage line of a response that carried more than one. May be empty.
 	UsageStart string
+	// FirstUsageIsEstimate is the upstream's own (vendor.Response): UsageStart holds an estimate of
+	// the prompt, so it counts only when the response ended before Usage.
+	FirstUsageIsEstimate bool
 	// What it cost: the pricing that charges it (nil = unpriced), and the cap the key's balance
 	// is reported against.
 	Pricing *domain.Pricing
@@ -146,8 +149,9 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 
 	bump("request_count", 1)
 	u, ok := domain.ParseUsage([]byte(rep.Usage))
-	// A first line with nothing to read (OpenAI's "usage":null chunks) is ignored.
-	if start, split := domain.ParseUsage([]byte(rep.UsageStart)); split {
+	// A first line with nothing to read (OpenAI's "usage":null chunks) is ignored. So is one that
+	// holds an estimate, once the last line has the count.
+	if start, split := domain.ParseUsage([]byte(rep.UsageStart)); split && !(rep.FirstUsageIsEstimate && ok) {
 		u, ok = domain.MergeUsage(start, u), true
 	}
 	if !ok {

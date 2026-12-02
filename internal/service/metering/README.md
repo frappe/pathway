@@ -25,6 +25,11 @@ merged field by field, the larger winning (`domain.MergeUsage`), and `Total` is 
 `Prompt + Completion`. A first line with nothing to read, such as OpenAI's `"usage":null` chunks,
 is ignored. First and last only: a vendor that splits three ways needs a per-event merge.
 
+A vendor's first line may hold an estimate and not a count. Morph's `message_start` does, and the
+estimate can read above the prompt, so its type says so (`vendor.Response.FirstUsageIsEstimate`,
+carried on the report): the last line is then taken alone, and the first counts only for a stream
+that ended before its last line, a client that left.
+
 The upstream is never asked to compress: `Accept-Encoding` is dropped on the way out, since a
 gzip body is one the tee cannot read and the request would meter as zero tokens.
 
