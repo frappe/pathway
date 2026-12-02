@@ -83,10 +83,12 @@ DeepSeek gets:
 **What the vendor does.** A stream that is cut has no last chunk, and the last chunk is where
 usage normally comes. `stream_options.continuous_usage_stats` asks for the running count on every
 chunk. Our engines and Baseten take it. OpenAI answers 400 to it. DeepSeek ignores it. Measured
-2026-10-05.
+2026-10-05. Morph takes it on its DeepSeek models and Ergo, where the prompt count is whole from
+the first chunk, and ignores it on its GLM models, under this name or any other tried. Its
+reference does not name the option (2026-12-02).
 
 **The rewrite.** `include_usage` is added to every stream. `continuous_usage_stats` is added only
-where it is taken.
+where it is taken: our engines, Baseten and Morph.
 
 The caller sends:
 
@@ -579,17 +581,23 @@ line's: a prompt of 2831 with 2752 cached, where the larger of the two counts wa
 that ended before its last usage line, a client that left, has the estimate alone and is counted
 by it.
 
-**A stream the client left.** Not handled: it is counted by the usage that arrived and by nothing
-else. Morph bills it all the same, by an estimate of its own: about one token per 3 characters of
-the prompt, and the output made so far. A prompt of 39,283 characters, about 2,850 tokens when
-its stream finishes, left after 40 frames (2026-12-02, three streams on each shape):
+**A stream the client left.** It is counted by the usage that arrived and by nothing else, and
+what arrives depends on the shape and the model. Morph bills a stream it reported no usage on by
+an estimate of its own: about one token per 3 characters of the prompt. A prompt of 39,000
+characters, about 2,850 tokens when its stream finishes, left after 40 frames (2026-12-02):
 
 | | The gateway counts | Morph bills |
 |---|---|---|
-| Anthropic shape | 9,820 input, the `message_start` estimate, and no output | 13,105 input and about 27 output |
-| OpenAI shape | nothing: no usage line had arrived | 13,105 input and about 73 output |
+| OpenAI shape, Ergo | 2,850 input, 2,816 of it a cache read, and 46 to 49 output: the running count of [section 2](#2-usage-on-every-chunk-of-a-stream) | the same input and cache read, and the output within 10 tokens |
+| OpenAI shape, DeepSeek V4.1 Flash | 2,861 input and 128 to 322 output: the running count | the same input; 880 output over three streams where 593 had arrived |
+| OpenAI shape, GLM 5.3 Flash | nothing: it sends no running count | 13,107 input, the estimate |
+| Anthropic shape | 9,823 input, the `message_start` estimate, and no output | 13,109 input, the estimate |
 
-The estimate was the same on both shapes and on two models. What Morph bills is its account usage,
-`GET https://api.morphllm.com/api/v1/account/usage`, by day and model, read before and after. A
-request that finishes is billed there as the gateway counts it, to the token (22 requests, both
-shapes, plain and streamed, the same day).
+Three streams on each of the first two rows, one on each of the others. Asked with
+`include_usage` alone, the same Ergo streams are billed 13,107 input each. Not handled: what
+Morph bills beyond the usage that arrived, on its GLM models and on the Anthropic shape, and the
+output it made after the last chunk that reached the gateway.
+
+What Morph bills is its account usage, `GET https://api.morphllm.com/api/v1/account/usage`, by
+day and model, read before and after. A request that finishes is billed there as the gateway
+counts it, to the token (22 requests, both shapes, plain and streamed, the same day).

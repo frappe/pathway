@@ -12,7 +12,13 @@ import (
 // `messages` whose blocks are not all text (2026-11-09).
 type morph struct{ base }
 
-func (morph) Quirks() []string { return []string{"name_output_cap", "fold_tool_changes"} }
+// UsagePerChunk: its DeepSeek models and Ergo carry the running count on every chunk when asked,
+// and its GLM models ignore the ask (2026-12-02). Its reference names the option nowhere.
+func (morph) UsagePerChunk() bool { return true }
+
+func (morph) Quirks() []string {
+	return []string{"name_output_cap", "fold_tool_changes", QuirkUsagePerChunk}
+}
 
 // DroppedFields: the tags of Morph's run scheduler, under both names it reads each by. Requests
 // that share a run id are scheduled as one run and a `run_final` call releases it, and every team

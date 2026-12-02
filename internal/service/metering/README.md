@@ -7,10 +7,11 @@ half of one.
 
 - **An event stream** (`text/event-stream`) is read by the line: the last line containing
   `"usage"`, the final frame of an OpenAI stream. Streaming requests only have one because the
-  `streamusage` transform forces `stream_options.include_usage` on the way in. An engine of ours
-  and Baseten are also sent `continuous_usage_stats`, so every chunk carries the count so far and
-  a stream that is cut is metered by the last chunk that arrived whole; OpenAI's and DeepSeek's
-  cut stream has reported nothing by then.
+  `streamusage` transform forces `stream_options.include_usage` on the way in. An engine of ours,
+  Baseten and Morph are also sent `continuous_usage_stats`, so every chunk carries the count so
+  far and a stream that is cut is metered by the last chunk that arrived whole; OpenAI's and
+  DeepSeek's cut stream has reported nothing by then, and neither has one of Morph's GLM models,
+  which ignore the option.
 - **Any other body** is one document and is kept whole. It is never split into lines: OpenAI
   prints a body that is not streamed over many lines, and the line that names `"usage"` is then
   `  "usage": {` and holds none of it.

@@ -43,7 +43,8 @@ func TestEachUpstreamIsItsOwnType(t *testing.T) {
 	if Of(domain.Route{Kind: "provider", Vendor: "openai"}) != For("openai") || Of(domain.Route{Kind: "direct"}) != Engine {
 		t.Error("Of does not follow the row")
 	}
-	if Default.UsagePerChunk() || !Engine.UsagePerChunk() || !For("baseten").UsagePerChunk() || For("openai").UsagePerChunk() {
+	asked := Engine.UsagePerChunk() && For("baseten").UsagePerChunk() && For("morph").UsagePerChunk()
+	if Default.UsagePerChunk() || For("openai").UsagePerChunk() || !asked {
 		t.Error("usage per chunk is asked of the wrong upstreams")
 	}
 	for _, tc := range []struct {
