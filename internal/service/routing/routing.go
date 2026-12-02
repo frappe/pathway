@@ -86,7 +86,8 @@ type Service struct {
 	// cursors is the round-robin position per vendor ring (ringID → *atomic.Uint64), this process's
 	// own: two gateways each take even turns without agreeing on whose turn it is.
 	cursors sync.Map
-	// warned is each model already logged for a mixed table: a stale table is a line, not a flood.
+	// warned is each model already logged for a mixed or unpriced table: a stale table is a line,
+	// not a flood.
 	warned sync.Map
 }
 
@@ -144,6 +145,8 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 		s.log.Error("route store unreadable", "rid", req.RequestID, "model", req.Model, "err", err)
 		return Decision{}, domain.StoreError("model unavailable", err)
 	}
+	// To the caller an unpriced model is one with no placement: what it lacks is ours to fix.
+	table = s.priced(req.Model, table)
 	if len(table) == 0 {
 		return Decision{}, domain.Deny(503, "model unavailable")
 	}
@@ -198,6 +201,19 @@ func (s *Service) CanServe(ctx context.Context) error {
 		return ErrStoreUnreachable
 	}
 	return nil
+}
+
+// priced drops the rows a request could not be charged on (domain.Route.IsPriced), which would
+// serve it for free. The control plane pushes none, so one held here is loud, once per model.
+func (s *Service) priced(model string, table []domain.Route) []domain.Route {
+	held := len(table)
+	table = slices.DeleteFunc(table, func(route domain.Route) bool { return !route.IsPriced() })
+	if len(table) < held {
+		if _, seen := s.warned.LoadOrStore("unpriced:"+model, true); !seen {
+			s.log.Error("route carries no pricing, not served until a push brings one", "model", model)
+		}
+	}
+	return table
 }
 
 // oneKind drops a mixed table's vendor rows (domain.MixedKinds). Loud once per model, since the

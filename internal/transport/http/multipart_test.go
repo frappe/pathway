@@ -195,7 +195,7 @@ func TestAnUnmeasurableMultipartUploadStillHitsTheCap(t *testing.T) {
 		_, _ = io.WriteString(w, `{"text":"hello"}`)
 	}))
 	t.Cleanup(engine.Close)
-	store.Routes["qwen3-4b"] = []domain.Route{{EngineURL: engine.URL, Healthy: true, Kind: "direct"}}
+	store.Routes["qwen3-4b"] = []domain.Route{{EngineURL: engine.URL, Healthy: true, Kind: "direct", Pricing: free}}
 	handler := buildHandler(t, store, config.Config{}, 256)
 
 	body, contentType := multipartForm(t, "model", "qwen3-4b", "@file", strings.Repeat("a", 8192))

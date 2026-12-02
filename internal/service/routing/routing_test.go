@@ -19,8 +19,11 @@ import (
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+// pricing is what a gateway's row needs to be served at all (domain.Route.IsPriced).
+var pricing = &domain.Pricing{ID: "mp1", Counters: domain.CounterTable{{Name: "prompt_tokens", Divisor: 1_000_000}}}
+
 func engine(url string) domain.Route {
-	return domain.Route{EngineURL: url, Healthy: true, Deployment: "MD-" + url}
+	return domain.Route{EngineURL: url, Healthy: true, Deployment: "MD-" + url, Pricing: pricing}
 }
 
 func serviceOver(store *memory.Store, opts Options) *Service {
@@ -207,8 +210,10 @@ func TestPickRefusals(t *testing.T) {
 		reason string
 	}{
 		{"a model with no placements", nil, nil, 503, "model unavailable"},
+		{"a placement without pricing",
+			[]domain.Route{{EngineURL: "https://a", Healthy: true}}, nil, 503, "model unavailable"},
 		{"every placement unhealthy",
-			[]domain.Route{{EngineURL: "https://a"}}, nil, 503, "no healthy server for model"},
+			[]domain.Route{{EngineURL: "https://a", Pricing: pricing}}, nil, 503, "no healthy server for model"},
 		{"every replica at capacity",
 			[]domain.Route{full}, map[string]bool{"other": true}, 429, ""},
 	} {
@@ -304,6 +309,16 @@ func TestPickReplicaPinsOnTheForwardedKey(t *testing.T) {
 	}
 }
 
+// An ingress is pushed no pricing — the gateway above it charges — so its rows are served bare.
+func TestAnIngressServesAnUnpricedReplica(t *testing.T) {
+	store := memory.New()
+	store.Routes["qwen3-4b"] = []domain.Route{{EngineURL: "https://a", Healthy: true}}
+
+	if _, err := serviceOver(store, Options{}).PickReplica(context.Background(), "qwen3-4b", "", "rid"); err != nil {
+		t.Errorf("PickReplica: %v", err)
+	}
+}
+
 // The gateway must not eject a whole network over one model that has nowhere to go inside it, so
 // this refusal is named rather than left as a bare 503.
 func TestAModelWithNoReplicaIsNamedAsSuch(t *testing.T) {
@@ -321,6 +336,7 @@ func TestAWrongSurfaceIsRefusedBeforeAnythingIsClaimed(t *testing.T) {
 	store := memory.New()
 	store.Routes["nemotron-asr"] = []domain.Route{{
 		EngineURL: "https://asr", Healthy: true, Deployment: "pod-1", OutputModalities: []string{"transcription"},
+		Pricing: pricing,
 	}}
 	svc := serviceOver(store, Options{})
 
@@ -346,6 +362,7 @@ func TestTheRightSurfaceStillRoutes(t *testing.T) {
 	store := memory.New()
 	store.Routes["nemotron-asr"] = []domain.Route{{
 		EngineURL: "https://asr", Healthy: true, Deployment: "pod-1", OutputModalities: []string{"transcription"},
+		Pricing: pricing,
 	}}
 	svc := serviceOver(store, Options{})
 

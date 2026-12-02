@@ -1,8 +1,12 @@
 # Routing
 
 A model is one kind: every row ours (`direct`/`ingress`) or every row a vendor's (`provider`). A
-push that mixes them is a 400. `routing.Pick` runs the shared admission filters (surface, inputs,
-denied tools), then hands the table to one of two routers. The **engine router** (`engine.go`) runs
+push that mixes them is a 400. `routing.Pick` first drops every row a request could not be charged
+on — no pricing, or one with no id or no counter table (`domain.Route.IsPriced`) — so a model the
+control plane's pricing has not reached is a **503** `model unavailable`, is left off `/v1/models`,
+and is logged once as an error. A pricing whose rates are all 0 is a pricing: that model is free
+on purpose. An ingress (`PickReplica`) is pushed no pricing and asks for none. `Pick` then runs the
+shared admission filters (surface, inputs, denied tools) and hands the table to one of two routers. The **engine router** (`engine.go`) runs
 all five steps below, pins the session and claims an in-flight slot. The **vendor router**
 (`vendor.go`) runs the same rule, but only steps 1 and 2 can change its answer — a vendor row is
 never counted, ejected or pinned, so capacity, stickiness and in-flight see nothing — then takes

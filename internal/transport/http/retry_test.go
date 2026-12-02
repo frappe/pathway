@@ -58,7 +58,7 @@ func keyedFixture(t *testing.T, answers map[string]int, keys ...string) (*fixtur
 	f.store.Routes["deepseek/chat"] = []domain.Route{{
 		EngineURL: f.engine.URL, Credentials: credentials, KeySelection: "round_robin", Healthy: true,
 		Vendor: "deepseek", Kind: "provider", Dialect: "openai",
-		UpstreamModel: "deepseek-chat",
+		UpstreamModel: "deepseek-chat", Pricing: free,
 	}}
 	return f, vendor
 }

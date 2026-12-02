@@ -405,3 +405,22 @@ func TestCountedStatus(t *testing.T) {
 		}
 	}
 }
+
+// A row can be charged only with a pricing id to tag by and a counter table to count under. Rates
+// of 0 are the control plane saying free.
+func TestARowIsPricedOnlyWithAnIDAndATable(t *testing.T) {
+	table := CounterTable{{Name: "prompt_tokens", Divisor: 1_000_000}}
+	for name, c := range map[string]struct {
+		pricing *Pricing
+		want    bool
+	}{
+		"no pricing":       {nil, false},
+		"no id":            {&Pricing{Counters: table}, false},
+		"no counter table": {&Pricing{ID: "mp1", Rates: map[string]int64{"prompt_tokens": 1}}, false},
+		"zero rates":       {&Pricing{ID: "mp1", Counters: table}, true},
+	} {
+		if got := (Route{Pricing: c.pricing}).IsPriced(); got != c.want {
+			t.Errorf("%s: IsPriced = %v, want %v", name, got, c.want)
+		}
+	}
+}

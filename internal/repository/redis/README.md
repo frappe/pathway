@@ -107,8 +107,8 @@ when it lacks what the request carries (see [Fallback models](../../service/rout
 the control plane said — is unrestricted and not judged. There is no `modality` field: a push
 that carries one is refused like any unknown field.
 `pricing` is the Model Pricing in force — its id and its sell price per counter, nano-USD per unit
-(Mtok, minute, request) — stamped on every row of the model. Absent on an unpriced model, and such
-a request costs 0.
+(Mtok, minute, request) — stamped on every row of the model. A gateway serves no row
+without one; an ingress is pushed none and reads none.
 
 A `kind: "provider"` row dials a third-party vendor instead of anything we run, and carries its
 own fields. A model's rows are all provider rows or none; a mixed push is a 400, and so is one whose
