@@ -1,8 +1,75 @@
-# Transforms
+# service/transform: request body rewrites
 
-## Add a request transform
+## Purpose
 
-Body rewrites specifically. Same shape as [a middleware](../../transport/http/middleware/README.md#add-a-middleware), in `service/transform/`:
+This package rewrites the JSON body of a request before pathway sends the request to an upstream. Each rewrite is a transform with a name and its own list of endpoints. A transform runs only while the `transforms` list names it. pathway does not encode a body again if no transform changed it.
+
+## Transforms
+
+| Transform | What it does | In the default list |
+|---|---|---|
+| `modelmap` | Rewrites `model` to the `upstream_model` of the route. | Yes |
+| `streamusage` | Forces `stream_options.include_usage` on a streaming completion. See [streamusage](#streamusage). | Yes |
+| `servicetier` | Drops the `service_tier` of the caller on every hop, and reports it in `X-Grove-Changed`. See [servicetier](#servicetier). | Yes |
+| `vendorfields` | Runs the rewrites that the upstream's type in the `vendor` package defines. See [vendorfields](#vendorfields). | Yes |
+| `cachesalt` | Sets the cache partition of an engine to the tenant. See [cachesalt](#cachesalt). | No. On with `isolate_caches`. |
+| `cachekey` | Sets the prompt-cache partition of a vendor to the tenant. See [cachekey](#cachekey). | No. On with `isolate_caches`. |
+
+### streamusage
+
+`streamusage` forces `stream_options.include_usage` on a streaming completion. It also forces `continuous_usage_stats` for an upstream that accepts it, as the `vendor` package says. These upstreams are the engines, Baseten and Morph.
+
+### servicetier
+
+`servicetier` drops the `service_tier` of the caller on every hop and reports the change in `X-Grove-Changed`. The reason is that `service_tier` selects the price class of the vendor. The caller never selects the price class.
+
+### vendorfields
+
+`vendorfields` does these rewrites:
+
+- It runs each rewrite of the upstream's type in the `vendor` package, in the order of that package. It uses `vendor.RewriteChat` on `/v1/chat/completions` and `vendor.RewriteMessages` on `/v1/messages`.
+- It drops `speed` on a vendor hop.
+- It removes each field that the type says pathway does not send to the vendor (`DroppedFields`). An example is the run tags of Morph.
+
+An engine gets the body as the client sent it. pathway logs a rename as a drop of the old name.
+
+For the list of rewrites, see [The client interface](../vendor/README.md#the-client-interface) and [vendor_quirks.md](../vendor/vendor_quirks.md).
+
+### cachesalt
+
+`cachesalt` runs only when `isolate_caches` is on.
+
+- On an engine hop, it sets the field that the engine's type names to the tenant (`vendor.Engine.CacheKey`). For vLLM and SGLang, the field is `cache_salt`.
+- If the caller sent a salt, the value is the caller's own salt with the prefix `<team>:`.
+- On a vendor hop, it removes the field. The partition of a vendor belongs to `cachekey`.
+
+### cachekey
+
+`cachekey` runs only when `isolate_caches` is on.
+
+- On a vendor hop, it sets the prompt-cache partition of the vendor to the tenant.
+- The vendor's type names the field: `CacheKey`, or `MetadataCacheKey` on `/v1/messages`.
+- If the caller sent a value, the value is the caller's own value with the prefix `<team>:`.
+
+| Upstream | Field |
+|---|---|
+| OpenAI | `prompt_cache_key` |
+| DeepSeek | `user_id`, and `metadata.user_id` on `/v1/messages` |
+| Anthropic | No such field. |
+| Baseten | No field. Its affinity is a header. |
+| An engine | Not set by `cachekey`. `cachesalt` sets it. |
+
+## Configuration
+
+- A registered transform does not run automatically. It runs only while the `transforms` list names it.
+- The default list is `config.Defaults()`.
+- `cachesalt` and `cachekey` are the per-tenant cache partitions. They are registered and off by default. The `isolate_caches` tunable appends both to the list.
+
+## Operation
+
+### Add a request transform
+
+A transform is for body rewrites only. It has the same structure as [a middleware](../../transport/http/middleware/README.md#add-a-middleware). This example is a full transform:
 
 ```go
 func init() { Register(alias{}) }
@@ -14,24 +81,20 @@ func (alias) Endpoints() []string { return nil }  // nil = every path
 func (alias) Apply(ctx Context, body Body) (bool, error) { … }  // bool = "I changed something"
 ```
 
-Each transform declares its own endpoint gate, so adding one for `/v1/messages` does not mean
-editing a shared check. Return `false` when nothing changed — a body no transform touched is
-forwarded byte-for-byte rather than re-encoded.
+1. Add a file in `service/transform/`.
+2. Define a type with the methods `Name`, `Endpoints` and `Apply`.
+3. Register the type in `init`.
+4. In `Endpoints`, return the paths that the transform applies to. Each transform declares its own endpoint gate. Thus a new transform for `/v1/messages` does not change a shared check.
+5. In `Apply`, return `false` when nothing changed. pathway forwards a body that no transform changed byte for byte, and does not encode it again.
+6. To remove a field, delete it from the body. The chain writes the log line. See [Dropped field log](#dropped-field-log).
+7. Add the name of the transform to the `transforms` list. See [Configuration](#configuration).
 
-Registered is not running: a transform runs only while the `transforms` list names it, and the
-default list is `config.Defaults()`. Two are registered and off by default, the per-tenant cache
-partitions `cachesalt` and `cachekey`: the `isolate_caches` tunable appends both.
+## Dropped field log
 
-**A dropped field is logged for you.** A transform that removes a field just deletes it; the chain
-compares what the caller sent with what is left and writes one Warn per user and field —
-`request field dropped user=… field=… transform=…` — since nothing upstream errors on a field that
-is not there. The name only, never the value. Top-level fields; a rewritten one is not a drop.
+A transform that removes a field only deletes it. The chain writes the log line:
 
-| transform | what it does |
-|---|---|
-| `modelmap` | rewrites `model` to the route's `upstream_model` |
-| `streamusage` | forces `stream_options.include_usage` on a streaming completion, and `continuous_usage_stats` beside it for an upstream the `vendor` package says takes it (our engines, Baseten) |
-| `servicetier` | drops a caller's `service_tier` on every hop, and says so in `X-Grove-Changed`: it picks the vendor's price class, which is never the caller's to choose |
-| `vendorfields` | runs each rewrite of the upstream's type in the `vendor` package, in that package's order (`vendor.RewriteChat` on `/v1/chat/completions`, `vendor.RewriteMessages` on `/v1/messages`), drops `speed` on a vendor hop, and takes off a field the type says the vendor is not sent (`DroppedFields`: Morph's run tags) (see [The client interface](../vendor/README.md#the-client-interface) and [vendor_quirks.md](../vendor/vendor_quirks.md)). An engine we run gets the body as sent. A rename is logged as a drop of the old name |
-| `cachesalt` | on an engine hop, sets the field the engine's type names (`vendor.Engine.CacheKey`: vLLM's and SGLang's `cache_salt`) to the tenant, the caller's own salt prefixed `<team>:` when one was sent; strips it from a vendor hop, whose partition is `cachekey`'s. On with `isolate_caches` |
-| `cachekey` | on a vendor hop, sets the vendor's prompt-cache partition to the tenant, in the field its type names (`CacheKey`, `MetadataCacheKey` on `/v1/messages`: `prompt_cache_key` at OpenAI, `user_id` at DeepSeek, `metadata.user_id` on `/v1/messages`), the caller's own value prefixed `<team>:` when one was sent. Anthropic has no such field, Baseten's affinity is a header, an engine of ours is `cachesalt`'s. On with `isolate_caches` |
+- The chain compares the fields that the caller sent with the fields that remain.
+- It writes one Warn for each team and field: `request field dropped rid=… team=… field=… transform=…`.
+- The reason for the log line is that no upstream returns an error for a field that is absent.
+- The line has the name of the field only, never the value.
+- The chain looks at top-level fields only. A rewritten field is not a drop.
