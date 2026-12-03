@@ -46,7 +46,7 @@ func TestCost(t *testing.T) {
 		{"audio seconds are display only", map[string]int64{"audio_seconds": 90}, 0},
 		{"per request", map[string]int64{"request_count": 1}, 1_000},
 		{"unrated counter is free", map[string]int64{"cached_tokens": 1_000_000}, 0},
-		{"twins and display fields are not priced", map[string]int64{"total_tokens": 1_000_000, "m:completion_tokens:m": 1_000_000}, 0},
+		{"display fields are not priced", map[string]int64{"total_tokens": 1_000_000}, 0},
 		{"no rates at all", map[string]int64{"completion_tokens": 1_000_000}, 0},
 	}
 	for _, tc := range cases {

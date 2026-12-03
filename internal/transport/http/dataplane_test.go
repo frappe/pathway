@@ -174,7 +174,6 @@ func TestNonStreamingRequestIsMetered(t *testing.T) {
 	for field, want := range map[string]int64{
 		"request_count": 1, "prompt_tokens": 100, "completion_tokens": 20,
 		"total_tokens": 120, "cached_tokens": 80,
-		"m:total_tokens:qwen3-4b": 120, "m:total_tokens:MD-00007": 120,
 	} {
 		if usage[field] != want {
 			t.Errorf("usage[%s] = %d, want %d", field, usage[field], want)
@@ -430,11 +429,6 @@ func TestAnIngressRouteGetsHeadersAndAHashedSession(t *testing.T) {
 	}
 	if strings.Contains(f.seen.groveSession, "acme") {
 		t.Error("the caller's own session string reached the infra plane")
-	}
-	// The replica the ingress chose, off its response header — the only way usage reaches a
-	// placement this gateway never picked.
-	if got := f.store.UsageOf("abc123")["m:total_tokens:MD-00099"]; got != 120 {
-		t.Errorf("m:total_tokens:MD-00099 = %d, want 120", got)
 	}
 }
 

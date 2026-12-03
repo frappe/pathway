@@ -149,18 +149,15 @@ func TestAProviderRouteSendsTheUpstreamsOwnModelID(t *testing.T) {
 	}
 }
 
-// Metering runs above the rewrite, so the tokens land against the id the customer was granted and
-// is billed on — not the vendor's spelling, which no Model row would match.
-func TestProviderUsageIsRecordedAgainstTheGroveID(t *testing.T) {
+// The tokens land under the pricing of the route the customer was granted, which is what names the
+// model to the control plane: the vendor's spelling of it reaches no usage field.
+func TestProviderUsageIsRecordedUnderTheRoutesPricing(t *testing.T) {
 	f := providerFixture(t)
 	f.post("/anthropic/v1/messages", `{"model":"anthropic/claude-4-5"}`)
 
 	usage := f.store.UsageOf("abc123")
-	if usage["m:total_tokens:anthropic/claude-4-5"] == 0 {
-		t.Errorf("no usage against the Grove id; usage = %v", usage)
-	}
-	if usage["m:total_tokens:claude-sonnet-4-5-20250929"] != 0 {
-		t.Errorf("usage was recorded against the vendor's id; usage = %v", usage)
+	if usage["total_tokens"] == 0 || !pricedUnder(usage, "mp-free") {
+		t.Errorf("no usage under the route's pricing; usage = %v", usage)
 	}
 }
 
@@ -198,7 +195,7 @@ func TestAProviderStreamSpeaksTheGroveModelIDInEveryFrame(t *testing.T) {
 	if resp.Body.String() != want {
 		t.Errorf("stream altered beyond the model swap.\n got: %q\nwant: %q", resp.Body.String(), want)
 	}
-	if f.store.UsageOf("abc123")["m:total_tokens:anthropic/claude-4-5"] == 0 {
+	if f.store.UsageOf("abc123")["total_tokens"] == 0 {
 		t.Errorf("usage lost under the swap: %v", f.store.UsageOf("abc123"))
 	}
 }

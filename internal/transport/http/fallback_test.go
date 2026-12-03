@@ -113,7 +113,7 @@ func TestAFailedModelFallsBackToTheNext(t *testing.T) {
 
 	usage := f.store.UsageOf("abc123")
 	for field, want := range map[string]int64{
-		"request_count": 1, "m:request_count:backup": 1, "m:request_count:qwen3-4b": 0, "m:total_tokens:backup": 120,
+		"request_count": 1, "total_tokens": 120,
 	} {
 		if usage[field] != want {
 			t.Errorf("usage[%s] = %d, want %d", field, usage[field], want)
@@ -291,8 +291,8 @@ func TestAFallbackTheCallerMayNotUseIsSkipped(t *testing.T) {
 		`{"model":"qwen3-4b","messages":[],"fallbacks":["ungranted","unknown","backup"]}`)
 
 	usage := f.store.UsageOf("abc123")
-	if resp.Code != http.StatusOK || usage["m:request_count:backup"] != 1 || usage["m:request_count:ungranted"] != 0 {
-		t.Fatalf("status = %d, usage = %v", resp.Code, usage)
+	if resp.Code != http.StatusOK || resp.Header().Get("X-Grove-Fallback") != "backup" || usage["request_count"] != 1 {
+		t.Fatalf("status = %d, headers = %v, usage = %v", resp.Code, resp.Header(), usage)
 	}
 	if len(backup.bodies) != 1 {
 		t.Errorf("backup dials = %d, want 1: the ungranted model shares its engine", len(backup.bodies))
@@ -349,7 +349,7 @@ func TestAVendorFallbackAnswersUnderItsOwnName(t *testing.T) {
 	if !bytes.Contains(f.seen.body, []byte(`"model":"deepseek-chat"`)) {
 		t.Errorf("vendor's body = %s, want its own id", f.seen.body)
 	}
-	if got := f.store.UsageOf("abc123")["m:request_count:deepseek/chat"]; got != 1 {
+	if got := f.store.UsageOf("abc123")["request_count"]; got != 1 {
 		t.Errorf("usage = %v", f.store.UsageOf("abc123"))
 	}
 }

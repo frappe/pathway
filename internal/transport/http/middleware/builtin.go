@@ -435,7 +435,6 @@ func newMeter(deps Deps) (Middleware, error) {
 					Prefix:         state.Identity.Prefix(),
 					MeterID:        state.Identity.MeterID,
 					Model:          state.ServingModel(),
-					Deployment:     or(state.Outcome.Deployment, state.Decision.Route.Deployment),
 					Usage:          state.Outcome.Usage,
 					UsageStart:     state.Outcome.UsageStart,
 					Pricing:        state.Decision.Route.Pricing,

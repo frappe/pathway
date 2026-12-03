@@ -61,7 +61,6 @@ func TestAnAnthropicResponseIsMetered(t *testing.T) {
 	usage := f.store.UsageOf("abc123")
 	for field, want := range map[string]int64{
 		"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110, "cached_tokens": 80,
-		"m:total_tokens:anthropic/claude-4-5": 110,
 	} {
 		if usage[field] != want {
 			t.Errorf("usage[%s] = %d, want %d", field, usage[field], want)

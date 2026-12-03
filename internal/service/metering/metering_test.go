@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"testing"
 
@@ -36,31 +37,16 @@ func priced(t *testing.T, id string, rates map[string]int64) *domain.Pricing {
 const openAIUsage = `{"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,` +
 	`"prompt_tokens_details":{"cached_tokens":80}}}`
 
-// Every metric is written flat and twinned per model and per deployment in the same hash, so one
-// drain carries the aggregate and the breakdown together.
-func TestUsageFieldsTwinsEveryMetric(t *testing.T) {
-	fields, _ := UsageFields(Report{Model: "qwen3-4b", Deployment: "MD-00007", Usage: openAIUsage})
+// Every metric is written flat, once. Which model it was rides the pricing's tag (PricedFields), so
+// nothing is written again per model.
+func TestUsageFieldsWritesEveryMetricOnce(t *testing.T) {
+	fields, _ := UsageFields(Report{Model: "qwen3-4b", Usage: openAIUsage})
 
-	for field, want := range map[string]int64{
-		"request_count":                1,
-		"prompt_tokens":                100,
-		"completion_tokens":            20,
-		"total_tokens":                 120,
-		"cached_tokens":                80,
-		"m:total_tokens:qwen3-4b":      120,
-		"m:total_tokens:MD-00007":      120,
-		"m:cached_tokens:qwen3-4b":     80,
-		"m:request_count:qwen3-4b":     1,
-		"m:completion_tokens:MD-00007": 20,
-		"m:prompt_tokens:qwen3-4b":     100,
-		"m:completion_tokens:qwen3-4b": 20,
-		"m:cached_tokens:MD-00007":     80,
-		"m:prompt_tokens:MD-00007":     100,
-		"m:request_count:MD-00007":     1,
-	} {
-		if fields[field] != want {
-			t.Errorf("%s = %d, want %d", field, fields[field], want)
-		}
+	want := map[string]int64{
+		"request_count": 1, "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_tokens": 80,
+	}
+	if !maps.Equal(fields, want) {
+		t.Errorf("fields = %v, want %v", fields, want)
 	}
 }
 
@@ -79,15 +65,6 @@ func TestZeroMetricsAreNotWritten(t *testing.T) {
 	}
 }
 
-// m:<metric>:<deployment> shares a namespace with m:<metric>:<model>. When a Model is named the
-// same as its Model Deployment, writing both would bill that request twice.
-func TestAModelNamedLikeItsDeploymentIsNotDoubleCounted(t *testing.T) {
-	fields, _ := UsageFields(Report{Model: "same", Deployment: "same", Usage: openAIUsage})
-	if got := fields["m:total_tokens:same"]; got != 120 {
-		t.Errorf("m:total_tokens:same = %d, want 120", got)
-	}
-}
-
 // A request that produced no usage frame still counts as a request. Dropping it would make the
 // request count disagree with the access log for every streaming client that hung up early.
 func TestARequestWithNoUsageStillCounts(t *testing.T) {
@@ -101,18 +78,17 @@ func TestARequestWithNoUsageStillCounts(t *testing.T) {
 }
 
 // The prompt is counted whole, and beside it the parts the price list reads apart: cached, written
-// for five minutes, written for an hour — each twinned.
+// for five minutes, written for an hour.
 func TestUsageFieldsEmitsThePricedCounters(t *testing.T) {
 	anthropic := `{"usage":{"input_tokens":50,"output_tokens":7,"cache_read_input_tokens":30,` +
 		`"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":5}}}`
-	fields, trusted := UsageFields(Report{Model: "claude", Deployment: "anthropic", Usage: anthropic})
+	fields, trusted := UsageFields(Report{Model: "claude", Usage: anthropic})
 	if !trusted {
 		t.Error("a consistent response was flagged")
 	}
 	for field, want := range map[string]int64{
 		"request_count": 1, "prompt_tokens": 100, "completion_tokens": 7, "total_tokens": 107,
 		"cached_tokens": 30, "cache_write_tokens": 15, "cache_write_1h_tokens": 5,
-		"m:prompt_tokens:claude": 100, "m:cache_write_1h_tokens:anthropic": 5,
 	} {
 		if fields[field] != want {
 			t.Errorf("%s = %d, want %d", field, fields[field], want)
@@ -126,7 +102,7 @@ func TestUsageFieldsEmitsThePricedCounters(t *testing.T) {
 // A duration-shaped transcription reports seconds, not tokens: shown, and nothing priced moves.
 func TestUsageFieldsMetersAudioSeconds(t *testing.T) {
 	fields, _ := UsageFields(Report{Model: "whisper", Usage: `{"usage":{"type":"duration","seconds":12}}`})
-	if fields["audio_seconds"] != 12 || fields["m:audio_seconds:whisper"] != 12 {
+	if fields["audio_seconds"] != 12 {
 		t.Errorf("audio_seconds = %d", fields["audio_seconds"])
 	}
 	for _, counter := range []string{"prompt_tokens", "audio_tokens"} {
@@ -148,7 +124,7 @@ func TestUsageFieldsCountsAudioInsideThePrompt(t *testing.T) {
 		"chat": {
 			`{"usage":{"prompt_tokens":100,"completion_tokens":7,"total_tokens":107,` +
 				`"prompt_tokens_details":{"cached_tokens":20,"audio_tokens":30}}}`,
-			map[string]int64{"prompt_tokens": 100, "cached_tokens": 20, "audio_tokens": 30, "m:audio_tokens:m": 30}, 100,
+			map[string]int64{"prompt_tokens": 100, "cached_tokens": 20, "audio_tokens": 30}, 100,
 		},
 		"transcription": {
 			`{"usage":{"type":"tokens","input_tokens":14,"output_tokens":45,"total_tokens":59,` +
@@ -288,9 +264,6 @@ func TestRecordAccruesCostAndSpend(t *testing.T) {
 		if usage[field] != n {
 			t.Errorf("usage[%s] = %d, want %d", field, usage[field], n)
 		}
-	}
-	if _, present := usage["m:cost:qwen3-4b"]; present {
-		t.Error("m:cost is gone: the pricing id carries the cost now")
 	}
 	if _, present := usage["p:mp1:total_tokens"]; present {
 		t.Error("only the priced counters are tagged")
@@ -437,7 +410,6 @@ func TestAPromptAbove272kIsCountedAndChargedApart(t *testing.T) {
 	}
 	for field, want := range map[string]int64{
 		"prompt_tokens_above_272k": 300000, "total_tokens": 301000,
-		"m:prompt_tokens_above_272k:gpt": 300000, "m:cached_tokens_above_272k:gpt": 280000,
 		"p:a1b2c3:prompt_tokens_above_272k": 300000, "p:a1b2c3:cached_tokens_above_272k": 280000,
 		"p:a1b2c3:completion_tokens_above_272k": 1000,
 		"p:a1b2c3:request_count":                1, "p:a1b2c3:cost": 262_500_000,
@@ -447,7 +419,7 @@ func TestAPromptAbove272kIsCountedAndChargedApart(t *testing.T) {
 		}
 	}
 	for _, base := range []string{"prompt_tokens", "cached_tokens", "completion_tokens"} {
-		for _, field := range []string{base, "m:" + base + ":gpt", "p:a1b2c3:" + base} {
+		for _, field := range []string{base, "p:a1b2c3:" + base} {
 			if _, present := fields[field]; present {
 				t.Errorf("%s written for a prompt above 272k", field)
 			}
@@ -554,7 +526,7 @@ func TestAPromptAbove272kCountsItsCacheWritesApart(t *testing.T) {
 		t.Errorf("trusted %v, cost = %d, want 722500000", trusted, cost)
 	}
 	for field, want := range map[string]int64{
-		"cache_write_tokens_above_272k": 80000, "m:cache_write_tokens_above_272k:gpt": 80000,
+		"cache_write_tokens_above_272k": 80000,
 		"p:w1:prompt_tokens_above_272k": 300000, "p:w1:cached_tokens_above_272k": 200000,
 		"p:w1:cache_write_tokens_above_272k": 80000,
 	} {

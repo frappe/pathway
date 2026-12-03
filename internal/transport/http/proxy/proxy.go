@@ -43,8 +43,8 @@ type Outcome struct {
 	// headers (vendor.Answered): its request id, its timing, its retries, and on a refusal its
 	// back-off and headroom. Blank on our engines, which run without them.
 	vendor.Answer
-	// Deployment is the placement an ingress chose, off its response header. On a direct route the
-	// gateway already knows; this is the only way usage reaches a placement it never picked.
+	// Deployment is the placement an ingress chose, off its response header: the access line's
+	// `engine`. Blank on a direct route, where the gateway already knows.
 	Deployment string
 	// Reason is why the hop gave no usable answer: an ingress's X-Grove-Reason — a no-replica 503
 	// means the ingress answered correctly and must not count against it — or, on a hop that
