@@ -40,7 +40,6 @@ usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  tota
                            cache_write_tokens_above_272k  completion_tokens_above_272k
                            audio_seconds
                            cost  key_spent  key_balance
-                           m:<metric>:<model>  m:<metric>:<deployment>
                            p:<pricing id>:<priced counter>  p:<pricing id>:cost
 ```
 

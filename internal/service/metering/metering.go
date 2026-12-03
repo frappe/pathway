@@ -5,7 +5,6 @@ package metering
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,10 +17,7 @@ type Report struct {
 	RequestID string // the id the gateway stamped: what makes a spooled replay land once
 	Prefix    string // API Key doc name — which bucket this accrues to, and whose limits are debited
 	MeterID   string // the key's record id — whose spend moves
-	Model     string // from the request body; buckets per-model usage
-	// Deployment is which placement actually served it. On a direct route the gateway already
-	// knows; on an ingress route only the ingress does, and it says so in a response header.
-	Deployment string
+	Model     string // from the request body; names the request on the log lines
 	// Usage is the raw JSON captured from the response — the final streaming frame or the whole
 	// non-streaming body. May be empty.
 	Usage string
@@ -108,32 +104,19 @@ func (s *Service) Record(ctx context.Context, rep Report) {
 }
 
 // UsageFields is the whole accounting rule, pure so it is testable without a store. Each metric is
-// written flat and, when known, as m:<metric>:<model> and m:<metric>:<deployment> in the SAME hash,
-// so one drain carries aggregate and breakdown. Zero values are skipped. Beside the display fields
-// it emits the counters the control plane prices: the root buckets the response fills — the prompt
-// and the completion whole, and the parts of each that have a rate of their own (cached, written,
-// audio) — each landed under its derived counter when the pricing's table holds one for this
-// prompt size, whatever the pricing's rates. trusted is false when the cache buckets exceeded the
-// prompt: the whole prompt is then plain, since cache credit is the one thing such a response
-// cannot be trusted on.
+// written flat; which model it was is the pricing's to say, once PricedFields tags it. Zero values
+// are skipped. Beside the display fields it emits the counters the control plane prices: the root
+// buckets the response fills — the prompt and the completion whole, and the parts of each that have
+// a rate of their own (cached, written, audio) — each landed under its derived counter when the
+// pricing's table holds one for this prompt size, whatever the pricing's rates. trusted is false
+// when the cache buckets exceeded the prompt: the whole prompt is then plain, since cache credit is
+// the one thing such a response cannot be trusted on.
 func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
-	model := strings.TrimSpace(rep.Model)
-	deployment := strings.TrimSpace(rep.Deployment)
 	fields = map[string]int64{}
 
 	bump := func(metric string, n int64) {
-		if n == 0 {
-			return
-		}
-		fields[metric] += n
-		if model != "" {
-			fields["m:"+metric+":"+model] += n
-		}
-		// Beside the per-model bucket, in the same hash. This is the only path by which usage
-		// reaches a placement the gateway never chose — on an ingress route the replica was picked
-		// a tier below.
-		if deployment != "" && deployment != model {
-			fields["m:"+metric+":"+deployment] += n
+		if n != 0 {
+			fields[metric] += n
 		}
 	}
 

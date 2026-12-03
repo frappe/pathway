@@ -57,9 +57,9 @@ Billable is then `Total - Cached` on either shape.
 `cached_tokens` is only non-zero when the engine was started with
 `--enable-prompt-tokens-details`. Without it every request bills as uncached.
 
-**Each metric is written three times** into the same hash — flat, `m:<metric>:<model>`, and
-`m:<metric>:<deployment>` — so one drain carries the aggregate and both breakdowns. Zero values are
-skipped entirely; a field that never moved should not appear.
+**Each metric is written flat**, once per key and day. Which model it was is the pricing's to say:
+each priced counter is written again as `p:<pricing id>:<counter>`, and a pricing is one model's.
+Zero values are skipped entirely; a field that never moved should not appear.
 
 **What gets priced.** Beside the display fields, the counters the control plane's table names.
 The table rides inside every pricing (`pricing.counters`, `domain.CounterTable`): a **root** row is a
@@ -93,7 +93,7 @@ that exceed the prompt cannot be credited: the whole prompt bills as plain, logg
 
 - **Counting** (`metering.landed`). For a request whose prompt — plain, cached, written and audio
   together — is strictly past a derived row's threshold, each root bucket lands under its derived
-  row at the highest such threshold, **instead of** the root, flat, per model and per pricing alike.
+  row at the highest such threshold, **instead of** the root, flat and per pricing alike.
   The pricing's rates are not consulted, only its table. A root with no derived row at that
   threshold stays where it is: a container's derived row takes what is left after the parts that
   stayed. Hour writes and audio have one rate at any prompt size and no derived row, so a long

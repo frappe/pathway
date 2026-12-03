@@ -77,12 +77,9 @@ func TestAMultipartUploadIsRoutedAndForwardedByteForByte(t *testing.T) {
 	if !bytes.Equal(f.seen.body, body) {
 		t.Errorf("engine body was rewritten\n got %q\nwant %q", f.seen.body, body)
 	}
-	// The per-model counter is where the parsed name shows up on a direct route, which deletes
-	// X-Grove-Model on the way out.
-	for field, want := range map[string]int64{"request_count": 1, "m:request_count:qwen3-4b": 1} {
-		if got := f.store.UsageOf("abc123")[field]; got != want {
-			t.Errorf("usage[%s] = %d, want %d", field, got, want)
-		}
+	// Routed and counted: a body whose model was not parsed is refused before any engine is dialled.
+	if got := f.store.UsageOf("abc123")["request_count"]; got != 1 {
+		t.Errorf("request_count = %d, want 1", got)
 	}
 }
 
@@ -104,8 +101,8 @@ func TestAMultipartUploadFindsTheModelAfterTheFile(t *testing.T) {
 	if !bytes.Equal(f.seen.body, body) {
 		t.Errorf("engine body was rewritten (%d bytes sent, %d received)", len(body), len(f.seen.body))
 	}
-	if got := f.store.UsageOf("abc123")["m:request_count:qwen3-4b"]; got != 1 {
-		t.Errorf("m:request_count:qwen3-4b = %d, want 1", got)
+	if got := f.store.UsageOf("abc123")["request_count"]; got != 1 {
+		t.Errorf("request_count = %d, want 1", got)
 	}
 }
 
@@ -314,7 +311,7 @@ func TestJSONBodiesAreUnaffectedByTheMultipartBranch(t *testing.T) {
 	if resp.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", resp.Code, resp.Body)
 	}
-	if got := f.store.UsageOf("abc123")["m:total_tokens:qwen3-4b"]; got != 120 {
-		t.Errorf("m:total_tokens:qwen3-4b = %d, want 120", got)
+	if got := f.store.UsageOf("abc123")["total_tokens"]; got != 120 {
+		t.Errorf("total_tokens = %d, want 120", got)
 	}
 }
