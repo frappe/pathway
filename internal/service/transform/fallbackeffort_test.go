@@ -55,6 +55,23 @@ func TestAFallbackIsSentAnEffortItLists(t *testing.T) {
 	}
 }
 
+// A field two transforms change is told once, as the upstream got it: a fallback's effort is
+// removed, and OpenAI is then sent "none" beside tools.
+func TestAFieldChangedTwiceIsToldOnceWithItsLastValue(t *testing.T) {
+	var told []string
+	ctx := Context{
+		Path: "/v1/chat/completions", Provider: true, Vendor: "openai",
+		Fallback: true, Efforts: []string{"none", "low"}, Changed: &told,
+	}
+	body := decode(t, `{"model":"m","reasoning_effort":"max","tools":[{"type":"function","function":{"name":"f"}}]}`)
+	if _, err := chain(t, Default...).Apply(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	if string(body["reasoning_effort"]) != `"none"` || !slices.Equal(told, []string{"reasoning_effort=none"}) {
+		t.Errorf("sent reasoning_effort=%s, told %v, want none told once", body["reasoning_effort"], told)
+	}
+}
+
 // Registered is not running, and vendorfields must see the refitted body: it reads whether the
 // caller named an effort.
 func TestFallbackEffortRunsByDefaultBeforeVendorFields(t *testing.T) {

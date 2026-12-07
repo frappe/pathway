@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -43,11 +45,18 @@ type Context struct {
 	Changed *[]string
 }
 
-// tell notes a change the caller is told of.
+// tell notes a change the caller is told of. A field told of twice keeps its last value: the
+// caller is told what the upstream got, not each step to it.
 func (c Context) tell(change string) {
-	if c.Changed != nil {
-		*c.Changed = append(*c.Changed, change)
+	if c.Changed == nil {
+		return
 	}
+	field, _, _ := strings.Cut(change, "=")
+	*c.Changed = slices.DeleteFunc(*c.Changed, func(told string) bool {
+		name, _, _ := strings.Cut(told, "=")
+		return name == field
+	})
+	*c.Changed = append(*c.Changed, change)
 }
 
 // Request is one body rewrite. Apply reports whether it changed anything, so a body that no
