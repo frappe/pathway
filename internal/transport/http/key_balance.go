@@ -36,6 +36,10 @@ func (s *Server) handleKeyBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := identity.Key
+	if key.Pooled {
+		respond.ErrorFor(w, r, http.StatusNotFound, "this key draws on its team's plan, read GET /v1/team/balance")
+		return
+	}
 	respond.JSON(w, keyBalanceBody{
 		Balance: usd(max(key.Budget-key.Spent, 0)),
 		Spent:   usd(key.Spent),

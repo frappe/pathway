@@ -21,6 +21,14 @@ type Identity struct {
 // Prefix is the API Key doc name: what usage accrues against and what appears in logs.
 func (i Identity) Prefix() string { return i.Key.KeyPrefix }
 
+// Pool is the team whose pool a pooled key's spend counts in; blank for a key with its own cap.
+func (i Identity) Pool() string {
+	if i.Key.Pooled {
+		return i.Key.Team
+	}
+	return ""
+}
+
 type Service struct {
 	keys   repository.Keys
 	groups repository.Groups
@@ -86,7 +94,7 @@ func (s *Service) Identify(ctx context.Context, authorization string) (Identity,
 	}
 	key := holder.Key
 	if holder.Team != nil {
-		key = key.Under(*holder.Team)
+		key = key.Under(*holder.Team, s.Now())
 	}
 	return Identity{MeterID: meterID, Key: key, Grant: grant}, nil
 }

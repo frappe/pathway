@@ -103,16 +103,18 @@ func (s *Store) putKey(rec repository.KeyUpsert) {
 		Allow: domain.ModelSet(rec.Allow), Deny: domain.ModelSet(rec.Deny),
 		Limited: rec.Limited, LogPayloads: rec.LogPayloads, Geography: rec.Geography,
 		Budget: rec.Budget, Spent: s.Keys[rec.MeterID].Spent, BudgetWindow: rec.BudgetWindow,
-		Limits: limits, KeyLimits: keyLimits, CapMessage: rec.CapMessage,
+		Limits: limits, KeyLimits: keyLimits, CapMessage: rec.CapMessage, Pooled: rec.Pooled,
 	}
 }
 
+// putTeam matches the real store's HSET-merge: a push leaves the slice counters alone.
+// ponytail: Slices never turn with the month here; shelve them as rollField does if a test crosses one.
 func (s *Store) putTeam(rec repository.TeamUpsert) {
 	limits, _ := domain.ParseLimits(rec.Limits) // the push handler already refused one that does not read
 	keyLimits, _ := domain.ParseLimits(rec.KeyLimits)
 	s.Teams[rec.Team] = domain.TeamRecord{
 		Limited: rec.Limited, LogPayloads: rec.LogPayloads, Limits: limits, KeyLimits: keyLimits,
-		CapMessage: rec.CapMessage,
+		CapMessage: rec.CapMessage, Budget: rec.Budget, Slices: s.Teams[rec.Team].Slices,
 	}
 }
 
@@ -576,6 +578,10 @@ func (u usage) accrue(a repository.Accrual) {
 	}
 	for field, n := range a.Fields {
 		u.s.Usage[bucket][field] += n
+	}
+	if team, held := u.s.Teams[a.Pool]; held && a.Key != "" && a.Pool != "" {
+		team.Slices[domain.SliceOf(now)-1] += a.Cost
+		u.s.Teams[a.Pool] = team
 	}
 	if _, known := u.s.Keys[a.Key]; a.Key == "" || !known {
 		return

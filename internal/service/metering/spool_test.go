@@ -151,3 +151,20 @@ func TestARestartReplaysFromDisk(t *testing.T) {
 		t.Errorf("usage %v, depth %d", store.UsageOf("K-1"), fresh.Stats().Depth)
 	}
 }
+
+// A pooled request spooled while the store was down still lands in its team's pool on replay.
+func TestASpooledLineKeepsItsPool(t *testing.T) {
+	store, svc, _ := spoolFixture(t, 1<<20)
+	store.Teams["T-1"] = domain.TeamRecord{Budget: 1_000}
+	store.Fail["usage"] = true
+	svc.Record(context.Background(), Report{
+		RequestID: "rid-1", Prefix: "K-1", Model: "m", MeterID: "k1", Pool: "T-1", UpstreamStatus: "200",
+		Pricing: priced(t, "mp1", map[string]int64{"request_count": 7}),
+	})
+	delete(store.Fail, "usage")
+	svc.Spool.Replay(context.Background())
+	slices := store.Teams["T-1"].Slices
+	if pool := slices[0] + slices[1] + slices[2] + slices[3]; pool != 7 {
+		t.Errorf("pool = %d, want the 7 the spooled request cost", pool)
+	}
+}

@@ -72,7 +72,7 @@ func (k keys) Resolve(ctx context.Context, meterID string) (repository.Holder, b
 	}
 	holder := repository.Holder{Key: rec, Groups: map[string]domain.GroupRecord{}}
 	if team := hashOf(res[1]); len(team) > 0 {
-		teamRec, err := teamRecord(team)
+		teamRec, err := teamRecord(team, time.Now())
 		if err != nil {
 			return repository.Holder{}, false, err
 		}
@@ -138,12 +138,18 @@ func keyRecord(h map[string]string, now time.Time) (domain.KeyRecord, error) {
 		Limits:       limits,
 		KeyLimits:    keyLimits,
 		CapMessage:   h["cap_message"],
+		Pooled:       strings.TrimSpace(h["pooled"]) == "1",
 	}, nil
 }
 
-// teamRecord reads a team as HGETALL answered it. A limit that does not read was written by a
-// newer binary, and is refused the way a key's is.
-func teamRecord(h map[string]string) (domain.TeamRecord, error) {
+// sliceField names the hash field a team's pooled spend lands under: one per slice of the month.
+func sliceField(now time.Time) string {
+	return spentFieldFor(domain.WindowMonth, now) + ":w" + strconv.Itoa(domain.SliceOf(now))
+}
+
+// teamRecord reads a team as HGETALL answered it, its Slices off this month's fields. A limit that
+// does not read was written by a newer binary, and is refused the way a key's is.
+func teamRecord(h map[string]string, now time.Time) (domain.TeamRecord, error) {
 	limits, err := domain.ParseLimits(h["limits"])
 	if err != nil {
 		return domain.TeamRecord{}, err
@@ -152,16 +158,22 @@ func teamRecord(h map[string]string) (domain.TeamRecord, error) {
 	if err != nil {
 		return domain.TeamRecord{}, err
 	}
-	return domain.TeamRecord{
+	rec := domain.TeamRecord{
 		Limited:     strings.TrimSpace(h["limited"]) == "1",
 		LogPayloads: strings.TrimSpace(h["log_payloads"]) == "1",
 		Limits:      limits,
 		KeyLimits:   keyLimits,
 		CapMessage:  h["cap_message"],
-	}, nil
+		Budget:      int64Field(h, "budget"),
+	}
+	month := spentFieldFor(domain.WindowMonth, now)
+	for i := range rec.Slices {
+		rec.Slices[i] = int64Field(h, month+":w"+strconv.Itoa(i+1))
+	}
+	return rec, nil
 }
 
-// writeTeam lands one team record whole.
+// writeTeam lands one team record whole. No slice counter is among the fields: those are this box's own.
 func writeTeam(ctx context.Context, p redis.Pipeliner, rec repository.TeamUpsert) {
 	p.HSet(ctx, "team:"+rec.Team, map[string]any{
 		"limited":      flag(rec.Limited),
@@ -169,6 +181,7 @@ func writeTeam(ctx context.Context, p redis.Pipeliner, rec repository.TeamUpsert
 		"limits":       rec.Limits,     // always written: blank is what clears a removed limit
 		"key_limits":   rec.KeyLimits,  // always written: blank is what clears the per-key rows
 		"cap_message":  rec.CapMessage, // always written: blank is what clears a dropped message
+		"budget":       strconv.FormatInt(rec.Budget, 10),
 	})
 }
 
@@ -190,6 +203,7 @@ func keyFields(rec repository.KeyUpsert) map[string]any {
 		"limits":        rec.Limits,       // always written: blank is what clears a removed limit
 		"key_limits":    rec.KeyLimits,    // always written: blank is what clears the key's own
 		"cap_message":   rec.CapMessage,   // always written: blank is what clears a dropped message
+		"pooled":        flag(rec.Pooled),
 	}
 }
 

@@ -116,7 +116,10 @@ then `cost` and `p:<pricing id>:cost` — Σ counter × rate, nano-USD, truncate
 in; `spent:total` for a key whose `budget_window` is `total`) and `HSET key_spent key_balance` (`budget − spent`, negative once overspent; last writer wins)
 on the usage hash. The pull prices each `p:<pricing id>` group with that same pricing's table, so
 the two sides can only disagree when they hold different rates for one pricing id. A drain therefore never sees a counter without its cost, or a cost without the spend it
-moved. The spend moves only on a key the control plane has pushed.
+moved. The spend moves only on a key the control plane has pushed. A `pooled` key's cost also lands in
+its team's slice, `HINCRBY team:<team> spent:<YYYY-MM>:w<n> cost`, in the same script: the team is
+named when the key is resolved and rides the accrual and its spool line, so it lands on a team the
+store holds even when the key is gone by then.
 
 **A request lands once.** The script's adds are not safe to run twice, so it starts with
 `SET accrued:<request id> NX EX 604800` and writes nothing when the marker is already there (the
