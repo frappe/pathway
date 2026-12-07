@@ -105,6 +105,8 @@ any other path is nobody's to refuse. The inputs are read only for a fallback, w
 when it lacks what the request carries (see [Fallback models](../../service/routing/README.md#fallback-models)). A row that declares nothing — one pushed before
 the control plane said — is unrestricted and not judged. There is no `modality` field: a push
 that carries one is refused like any unknown field.
+`supported_reasoning_efforts` is the reasoning efforts the model takes (`["none","low","high"]`),
+stamped on every row of the model and absent when it has none. Only `/v1/models` reads it.
 `pricing` is the Model Pricing in force — its id and its sell price per counter, nano-USD per unit
 (Mtok, minute, request) — stamped on every row of the model. A gateway serves no row
 without one; an ingress is pushed none and reads none.
