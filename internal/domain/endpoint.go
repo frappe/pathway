@@ -127,6 +127,38 @@ func SentTools(body map[string]json.RawMessage) []string {
 	return sent
 }
 
+// SentEfforts is every reasoning effort the body names, each once: chat's `reasoning_effort`, the
+// Responses shape's `reasoning.effort` and Anthropic's `output_config.effort`, read by exact key. A
+// value that is not a string (a vendor's integer budget) names nothing: the upstream's to judge.
+func SentEfforts(body map[string]json.RawMessage) []string {
+	var sent []string
+	add := func(raw json.RawMessage) {
+		var effort string
+		if sonic.Unmarshal(raw, &effort) == nil && effort != "" && !slices.Contains(sent, effort) {
+			sent = append(sent, effort)
+		}
+	}
+	add(body["reasoning_effort"])
+	for _, field := range []string{"reasoning", "output_config"} {
+		var object map[string]json.RawMessage
+		if sonic.Unmarshal(body[field], &object) == nil {
+			add(object["effort"])
+		}
+	}
+	return sent
+}
+
+// Lacks is the first name in `sent` that a model taking `takes` does not, "" when none. A model
+// that lists nothing takes everything.
+func Lacks(takes, sent []string) string {
+	for _, name := range sent {
+		if len(takes) > 0 && !slices.Contains(takes, name) {
+			return name
+		}
+	}
+	return ""
+}
+
 // Refuses is the first name in `sent` that a route denying `denied` would not run, "" when none.
 // A route that denies nothing runs everything, which is every row we run ourselves.
 func Refuses(denied, sent []string) string {

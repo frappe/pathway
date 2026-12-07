@@ -406,6 +406,38 @@ func TestAVendorRowThatDeniesTheToolNamedIsRefused(t *testing.T) {
 	}
 }
 
+// A model that lists its efforts is not sent one it lacks: a 400 naming the effort and the list,
+// before anything is claimed. No effort named, or a model that lists none, passes.
+func TestAnEffortTheModelDoesNotListIsRefused(t *testing.T) {
+	listed := engine("https://listed")
+	listed.SupportedReasoningEfforts = []string{"none", "low", "high"}
+	store := memory.New()
+	store.Routes["qwen3-4b"] = []domain.Route{listed}
+	store.Routes["qwen3-8b"] = []domain.Route{engine("https://unlisted")}
+	svc := serviceOver(store, Options{})
+	request := func(model string, efforts ...string) Request {
+		return Request{Model: model, MeterID: "meter", KeyPrefix: "abc123", Path: "/v1/chat/completions", Efforts: efforts}
+	}
+
+	_, err := svc.Pick(context.Background(), request("qwen3-4b", "max"))
+	var denial domain.Denial
+	want := "qwen3-4b does not take reasoning effort max; it takes none, low, high"
+	if !errors.As(err, &denial) || denial.Status != 400 || denial.Reason != want {
+		t.Fatalf("err = %v, want a 400 %q", err, want)
+	}
+	if len(store.InFlight) != 0 {
+		t.Errorf("a refused request claimed a slot: %v", store.InFlight)
+	}
+	for _, passes := range []Request{request("qwen3-4b", "low"), request("qwen3-4b"), request("qwen3-8b", "max")} {
+		decision, err := svc.Pick(context.Background(), passes)
+		if err != nil {
+			t.Errorf("%s %v was refused: %v", passes.Model, passes.Efforts, err)
+			continue
+		}
+		svc.Release(context.Background(), decision.Route, decision.RequestID)
+	}
+}
+
 // A table an older binary stored may still mix a vendor row with ours: a push that mixes is
 // refused, but a stored one is not re-read until it changes. Ours win, as they always did, and the
 // vendor row is neither picked nor counted.

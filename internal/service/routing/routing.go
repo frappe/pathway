@@ -40,6 +40,10 @@ type Request struct {
 	// vendor row denies. Set for the model asked for too: a vendor-run tool is the vendor's bill,
 	// not the caller's mistake to pay for.
 	Tools []string
+	// Efforts is every reasoning effort the request names (domain.SentEfforts), checked against what
+	// the model lists. Set for the model asked for too: the upstream would refuse it or quietly run
+	// another level.
+	Efforts []string
 	// RequestID was minted at the edge; the claim and the decision carry it. Blank is minted here
 	// rather than claimed as "" — a blank member would silently undercount the engine.
 	RequestID string
@@ -179,6 +183,21 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 	})
 	if len(table) == 0 {
 		return Decision{}, domain.Deny(400, req.Model+" does not run "+refused)
+	}
+	// A model that lists its reasoning efforts is sent none it lacks. One that lists none is not
+	// judged. 400, like a denied tool: the body asks for what is not offered.
+	var effort string
+	var takes []string
+	table = slices.DeleteFunc(table, func(candidate domain.Route) bool {
+		if name := domain.Lacks(candidate.SupportedReasoningEfforts, req.Efforts); name != "" {
+			effort, takes = name, candidate.SupportedReasoningEfforts
+			return true
+		}
+		return false
+	})
+	if len(table) == 0 {
+		return Decision{}, domain.Deny(400,
+			req.Model+" does not take reasoning effort "+effort+"; it takes "+strings.Join(takes, ", "))
 	}
 
 	// A model is one kind, so its first row names its router. A push that mixes them is refused,

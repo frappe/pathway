@@ -106,7 +106,9 @@ when it lacks what the request carries (see [Fallback models](../../service/rout
 the control plane said — is unrestricted and not judged. There is no `modality` field: a push
 that carries one is refused like any unknown field.
 `supported_reasoning_efforts` is the reasoning efforts the model takes (`["none","low","high"]`),
-stamped on every row of the model and absent when it has none. Only `/v1/models` reads it.
+stamped on every row of the model and absent when it has none. `/v1/models` lists it, and `route`
+refuses a request naming another: 400 `<model> does not take reasoning effort <word>; it takes …`
+before the dial. A row without it takes any effort, as does a request that names none.
 `pricing` is the Model Pricing in force — its id and its sell price per counter, nano-USD per unit
 (Mtok, minute, request) — stamped on every row of the model. A gateway serves no row
 without one; an ingress is pushed none and reads none.

@@ -684,3 +684,31 @@ func TestARetiredModelFallsBackToTheNext(t *testing.T) {
 		t.Errorf("attempt line = %v", held)
 	}
 }
+
+// A model that lists its reasoning efforts is not dialled with another: the model asked for is a
+// 400 in the surface's own envelope, before any dial, and a fallback that lacks it is passed over.
+func TestAnEffortTheModelDoesNotListIsNotDialled(t *testing.T) {
+	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
+	f.store.Routes["qwen3-4b"][0].SupportedReasoningEfforts = []string{"low", "high"}
+	f.store.Routes["backup"][0].SupportedReasoningEfforts = []string{"high"}
+
+	for path, body := range map[string]string{
+		"/openai/v1/chat/completions": `{"model":"qwen3-4b","messages":[],"reasoning_effort":"max"}`,
+		"/anthropic/v1/messages":      `{"model":"qwen3-4b","max_tokens":16,"messages":[],"output_config":{"effort":"max"}}`,
+	} {
+		resp := f.post(path, body)
+		if resp.Code != http.StatusBadRequest || f.seen.path != "" ||
+			!strings.Contains(resp.Body.String(), "qwen3-4b does not take reasoning effort max; it takes low, high") {
+			t.Fatalf("%s: status = %d, dialled %q, body = %s", path, resp.Code, f.seen.path, resp.Body)
+		}
+	}
+	if resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[],"reasoning_effort":"max"}`); !strings.Contains(resp.Body.String(), `"type":"invalid_request_error"`) {
+		t.Errorf("not in OpenAI's envelope: %s", resp.Body)
+	}
+
+	resp := f.post("/openai/v1/chat/completions",
+		`{"model":"qwen3-4b","messages":[],"reasoning_effort":"low","fallbacks":["backup"]}`)
+	if resp.Code != http.StatusBadGateway || len(backup.bodies) != 0 {
+		t.Errorf("status = %d, backup dials = %d: a fallback lacking low was dialled", resp.Code, len(backup.bodies))
+	}
+}

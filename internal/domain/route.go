@@ -42,7 +42,8 @@ type Route struct {
 	InputModalities  []string `json:"input_modalities,omitempty"`
 	OutputModalities []string `json:"output_modalities,omitempty"`
 	// SupportedReasoningEfforts is the reasoning efforts the model takes ("none", "low", …), stamped
-	// like the modalities. Only the model list shows it; a request is not checked against it.
+	// like the modalities. The model list shows it, and a request naming another is a 400 before the
+	// dial. Empty takes any.
 	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitempty"`
 	// DeniedTools is what this vendor would run on its own side and bill outside the token
 	// counts: a `tools[].type` ("web_search_20250305") or a top-level request field

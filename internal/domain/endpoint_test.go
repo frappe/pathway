@@ -146,6 +146,42 @@ func TestSentToolsAndRefuses(t *testing.T) {
 	}
 }
 
+func TestSentEffortsAndLacks(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want []string
+		why  string
+	}{
+		{`{"model":"m","reasoning_effort":"high"}`, []string{"high"}, "chat"},
+		{`{"reasoning":{"effort":"low","summary":"auto"}}`, []string{"low"}, "the Responses shape"},
+		{`{"output_config":{"effort":"max"},"thinking":{"type":"adaptive"}}`, []string{"max"}, "Anthropic"},
+		{`{"reasoning_effort":"high","reasoning":{"effort":"high"}}`, []string{"high"}, "each once"},
+		{`{"reasoning_effort":25}`, nil, "an integer budget is the upstream's to judge"},
+		{`{"model":"m","messages":[]}`, nil, "no effort named"},
+		{`not json`, nil, "unreadable is the upstream's to refuse"},
+	} {
+		if got := SentEfforts(fields(c.body)); !slices.Equal(got, c.want) {
+			t.Errorf("SentEfforts(%s) = %v, want %v — %s", c.body, got, c.want, c.why)
+		}
+	}
+
+	low := []string{"none", "low", "high"}
+	for _, c := range []struct {
+		takes, sent []string
+		want        string
+		why         string
+	}{
+		{nil, []string{"max"}, "", "a model that lists nothing takes everything"},
+		{low, nil, "", "a request that names no effort passes"},
+		{low, []string{"low"}, "", ""},
+		{low, []string{"low", "max"}, "max", "the first one lacking"},
+	} {
+		if got := Lacks(c.takes, c.sent); got != c.want {
+			t.Errorf("Lacks(%v, %v) = %q, want %q — %s", c.takes, c.sent, got, c.want, c.why)
+		}
+	}
+}
+
 // A vendor is a closed set: only its own chat dialect exists there, so anything else is our 404
 // rather than a round trip that comes back as theirs. The engine table is generous for the
 // opposite reason — an engine serves more than we have written down.

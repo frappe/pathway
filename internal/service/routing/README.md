@@ -90,7 +90,10 @@ that declares its inputs and lacks what the request carries: a model that takes 
 sent a request with an image in it. The image and file parts of `messages` are what is
 looked for, on either shape; the model asked for is never held to this, only its stand-ins. So is
 one whose vendor row denies a tool the request names (`denied_tools`, see [The records themselves](../../repository/redis/README.md#the-records-themselves)); there the model asked for is held to it
-too, as a 400, since a vendor-run tool is a bill and not a round trip. One
+too, as a 400, since a vendor-run tool is a bill and not a round trip. So is one that lists its
+reasoning efforts (`supported_reasoning_efforts`) and lacks one the request names in `reasoning_effort`,
+`reasoning.effort` or `output_config.effort`; the model asked for is held to it too, as a 400, since
+the upstream would refuse it or quietly run another level. An integer effort is not judged. One
 that is dialled and refuses the request (a model that declares no inputs sent an image, or any
 model sent a field it does not take) costs that dial, and the next is tried.
 
