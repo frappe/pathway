@@ -41,8 +41,8 @@ type Request struct {
 	// not the caller's mistake to pay for.
 	Tools []string
 	// Efforts is every reasoning effort the request names (domain.SentEfforts), checked against what
-	// the model lists. Set for the model asked for too: the upstream would refuse it or quietly run
-	// another level.
+	// the model lists. Set only for the model asked for: a fallback is sent an effort it has
+	// instead (the fallbackeffort transform).
 	Efforts []string
 	// RequestID was minted at the edge; the claim and the decision carry it. Blank is minted here
 	// rather than claimed as "" — a blank member would silently undercount the engine.
@@ -184,8 +184,8 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 	if len(table) == 0 {
 		return Decision{}, domain.Deny(400, req.Model+" does not run "+refused)
 	}
-	// A model that lists its reasoning efforts is sent none it lacks. One that lists none is not
-	// judged. 400, like a denied tool: the body asks for what is not offered.
+	// The model asked for is sent no reasoning effort it lacks. One that lists none is not judged.
+	// 400, like a denied tool: the body asks for what is not offered.
 	var effort string
 	var takes []string
 	table = slices.DeleteFunc(table, func(candidate domain.Route) bool {

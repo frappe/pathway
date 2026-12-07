@@ -45,6 +45,9 @@ type Route struct {
 	// like the modalities. The model list shows it, and a request naming another is a 400 before the
 	// dial. Empty takes any.
 	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitempty"`
+	// FallbackReasoningEffort is the effort this model runs at as a fallback when the request names
+	// one it does not list. Blank runs it with no effort named, at its own default.
+	FallbackReasoningEffort string `json:"fallback_reasoning_effort,omitempty"`
 	// DeniedTools is what this vendor would run on its own side and bill outside the token
 	// counts: a `tools[].type` ("web_search_20250305") or a top-level request field
 	// ("web_search_options"), as the control plane lists them. A request that names one is

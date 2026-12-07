@@ -686,7 +686,8 @@ func TestARetiredModelFallsBackToTheNext(t *testing.T) {
 }
 
 // A model that lists its reasoning efforts is not dialled with another: the model asked for is a
-// 400 in the surface's own envelope, before any dial, and a fallback that lacks it is passed over.
+// 400 in the surface's own envelope, before any dial. A fallback is not refused: it is dialled at
+// its own fallback effort, or with none when it has none, and the caller is told.
 func TestAnEffortTheModelDoesNotListIsNotDialled(t *testing.T) {
 	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
 	f.store.Routes["qwen3-4b"][0].SupportedReasoningEfforts = []string{"low", "high"}
@@ -706,9 +707,48 @@ func TestAnEffortTheModelDoesNotListIsNotDialled(t *testing.T) {
 		t.Errorf("not in OpenAI's envelope: %s", resp.Body)
 	}
 
+	const lowWithFallback = `{"model":"qwen3-4b","messages":[],"reasoning_effort":"low","fallbacks":["backup"]}`
+	for _, c := range []struct{ fallbackEffort, sent, told string }{
+		{"high", `"reasoning_effort":"high"`, "reasoning_effort=high"},
+		{"", `"model":"backup"`, "reasoning_effort=default"},
+	} {
+		backup.bodies = nil
+		f.store.Routes["backup"][0].FallbackReasoningEffort = c.fallbackEffort
+		resp := f.post("/openai/v1/chat/completions", lowWithFallback)
+		if resp.Code != http.StatusOK || len(backup.bodies) != 1 || resp.Header().Get("X-Grove-Changed") != c.told {
+			t.Fatalf("fallback effort %q: status = %d, backup dials = %d, told %q, body = %s",
+				c.fallbackEffort, resp.Code, len(backup.bodies), resp.Header().Get("X-Grove-Changed"), resp.Body)
+		}
+		sent := string(backup.bodies[0])
+		if !strings.Contains(sent, c.sent) || strings.Contains(sent, `"low"`) {
+			t.Errorf("fallback effort %q: the backup was sent %s", c.fallbackEffort, sent)
+		}
+	}
+}
+
+// An effort the gateway added for the first model is not the caller's: OpenAI gets
+// `reasoning_effort: "none"` beside tools, and the fallback is sent the body as the caller wrote it.
+func TestAnEffortTheGatewayAddedIsNotHeldAgainstAFallback(t *testing.T) {
+	f := newFixture(t, failing(http.StatusBadGateway))
+	f.store.Groups["acme"].Models["openai/luna"] = true
+	f.store.Routes["openai/luna"] = []domain.Route{{
+		EngineURL: f.engine.URL, InternalKey: "vendor-key", Healthy: true, Vendor: "openai",
+		Kind: "provider", Dialect: "openai", UpstreamModel: "luna", Pricing: free,
+	}}
+	backup := addBackup(t, f, jsonEngine(`{"id":"chatcmpl-2","model":"backup",`+usageObject+`}`))
+	f.store.Routes["backup"][0].SupportedReasoningEfforts = []string{"low", "high"}
+	f.store.Routes["backup"][0].FallbackReasoningEffort = "high"
+
 	resp := f.post("/openai/v1/chat/completions",
-		`{"model":"qwen3-4b","messages":[],"reasoning_effort":"low","fallbacks":["backup"]}`)
-	if resp.Code != http.StatusBadGateway || len(backup.bodies) != 0 {
-		t.Errorf("status = %d, backup dials = %d: a fallback lacking low was dialled", resp.Code, len(backup.bodies))
+		`{"model":"openai/luna","messages":[],"tools":[{"type":"function","function":{"name":"f"}}],"fallbacks":["backup"]}`)
+	if !strings.Contains(string(f.seen.body), `"reasoning_effort":"none"`) {
+		t.Fatalf("the first model was not sent the gateway's none: %s", f.seen.body)
+	}
+	if resp.Code != http.StatusOK || len(backup.bodies) != 1 || resp.Header().Get("X-Grove-Changed") != "" {
+		t.Fatalf("status = %d, backup dials = %d, told %q, body = %s",
+			resp.Code, len(backup.bodies), resp.Header().Get("X-Grove-Changed"), resp.Body)
+	}
+	if sent := string(backup.bodies[0]); strings.Contains(sent, "reasoning_effort") {
+		t.Errorf("the backup was sent an effort the caller never named: %s", sent)
 	}
 }

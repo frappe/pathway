@@ -32,6 +32,12 @@ type Context struct {
 	// SkipQuirks is each of the vendor's rewrites the route row switches off for this model, by
 	// the names vendor.Quirks lists.
 	SkipQuirks []string
+	// Fallback is true when the model serving is one of the caller's fallbacks, not the one asked for.
+	Fallback bool
+	// Efforts is the reasoning efforts the serving model lists, FallbackEffort the one it runs at as
+	// a fallback when the request names another. Both as the route row carries them.
+	Efforts        []string
+	FallbackEffort string
 	// Changed collects what a transform did that alters what the model does, as `field=value`, for
 	// the caller to be told. A rename is not one of these. Nil when nobody is listening.
 	Changed *[]string
@@ -83,7 +89,7 @@ func Registered() []string {
 // Default is the chain the tests run: config.Defaults() with the two cache partitions that
 // isolate_caches appends, in that order. Order matters only in that a later transform sees an
 // earlier one's output.
-var Default = []string{"modelmap", "streamusage", "servicetier", "vendorfields", "cachesalt", "cachekey"}
+var Default = []string{"modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields", "cachesalt", "cachekey"}
 
 // Chain is an ordered, resolved set of transforms, replaceable in place under its own lock — the
 // middleware holds a pointer, and rebuilding the whole chain to change which rewrites run would be

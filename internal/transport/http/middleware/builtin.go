@@ -376,7 +376,9 @@ func newRoute(deps Deps) (Middleware, error) {
 			// A model over its limit is not picked: its refusal goes the way a refused pick does.
 			decision, err := routing.Decision{}, state.OverLimit
 			if err == nil {
-				decision, err = deps.Routing.Pick(r.Context(), pickRequest(r, state, state.Model, state.Session))
+				request := pickRequest(r, state, state.Model, state.Session)
+				request.Efforts = domain.SentEfforts(state.Body)
+				decision, err = deps.Routing.Pick(r.Context(), request)
 			}
 			// A model with nowhere to go hands the request to the caller's fallbacks before any
 			// dial; a pick refused for the request's own fault (the wrong surface) does not, nor
@@ -414,7 +416,6 @@ func pickRequest(r *http.Request, state *State, model, session string) routing.R
 		Dialect:   respond.Dialect(r.Context()),
 		// Off the client's own bytes: the decoded body is the transforms' to change.
 		Tools:     domain.SentTools(state.Body),
-		Efforts:   domain.SentEfforts(state.Body),
 		RequestID: state.RequestID,
 	}
 }
@@ -469,14 +470,17 @@ func newTransform(deps Deps) (Middleware, error) {
 			}
 			var changes []string
 			changed, err := deps.Transform.Apply(transform.Context{
-				Path:          r.URL.Path,
-				RequestID:     state.RequestID,
-				UpstreamModel: state.Decision.Route.UpstreamModel,
-				Team:          state.Identity.Key.Team,
-				Provider:      state.Decision.Route.IsProvider(),
-				Vendor:        state.Decision.Route.Vendor,
-				SkipQuirks:    state.Decision.Route.SkipQuirks,
-				Changed:       &changes,
+				Path:           r.URL.Path,
+				RequestID:      state.RequestID,
+				UpstreamModel:  state.Decision.Route.UpstreamModel,
+				Team:           state.Identity.Key.Team,
+				Provider:       state.Decision.Route.IsProvider(),
+				Vendor:         state.Decision.Route.Vendor,
+				SkipQuirks:     state.Decision.Route.SkipQuirks,
+				Fallback:       state.Fallback != "",
+				Efforts:        state.Decision.Route.SupportedReasoningEfforts,
+				FallbackEffort: state.Decision.Route.FallbackReasoningEffort,
+				Changed:        &changes,
 			}, state.Body)
 			if err != nil {
 				deps.Log.Error("request transform failed", "rid", state.RequestID, "path", r.URL.Path, "err", err)
