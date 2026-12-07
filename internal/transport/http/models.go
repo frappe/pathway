@@ -7,6 +7,7 @@ import (
 
 	"github.com/frappe/pathway/internal/domain"
 	"github.com/frappe/pathway/internal/service/admission"
+	"github.com/frappe/pathway/internal/service/catalog"
 	"github.com/frappe/pathway/internal/transport/http/middleware"
 	"github.com/frappe/pathway/internal/transport/respond"
 )
@@ -15,10 +16,11 @@ import (
 // proxying to a single engine (which only knows its own model).
 
 type modelObject struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Created int64  `json:"created"`
-	OwnedBy string `json:"owned_by"`
+	ID                        string   `json:"id"`
+	Object                    string   `json:"object"`
+	Created                   int64    `json:"created"`
+	OwnedBy                   string   `json:"owned_by"`
+	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitempty"`
 }
 
 // Each surface lists only what is callable through it: nothing translates, so a model whose every
@@ -45,7 +47,7 @@ func modelListIsGetOnly(w http.ResponseWriter, r *http.Request) {
 
 // modelsForCaller resolves the caller to the models they may see on a dialect's surface, writing
 // the refusal itself when there are none to show.
-func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request, dialect string) ([]string, bool) {
+func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request, dialect string) ([]catalog.Listed, bool) {
 	identity, ok := s.identifyCaller(w, r)
 	if !ok {
 		return nil, false
@@ -91,27 +93,34 @@ func ownerOf(id string) string {
 	return "frappe"
 }
 
-func writeModelList(w http.ResponseWriter, models []string) {
+func writeModelList(w http.ResponseWriter, models []catalog.Listed) {
 	created := time.Now().Unix()
 	data := make([]modelObject, 0, len(models))
-	for _, id := range models {
-		data = append(data, modelObject{ID: id, Object: "model", Created: created, OwnedBy: ownerOf(id)})
+	for _, model := range models {
+		data = append(data, modelObject{
+			ID: model.ID, Object: "model", Created: created, OwnedBy: ownerOf(model.ID),
+			SupportedReasoningEfforts: model.SupportedReasoningEfforts,
+		})
 	}
 	respond.JSON(w, map[string]any{"object": "list", "data": data})
 }
 
 type anthropicModelObject struct {
-	Type        string `json:"type"`
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	CreatedAt   string `json:"created_at"`
+	Type                      string   `json:"type"`
+	ID                        string   `json:"id"`
+	DisplayName               string   `json:"display_name"`
+	CreatedAt                 string   `json:"created_at"`
+	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitempty"`
 }
 
-func writeAnthropicModelList(w http.ResponseWriter, models []string) {
+func writeAnthropicModelList(w http.ResponseWriter, models []catalog.Listed) {
 	created := time.Now().UTC().Format(time.RFC3339)
 	data := make([]anthropicModelObject, 0, len(models))
-	for _, id := range models {
-		data = append(data, anthropicModelObject{Type: "model", ID: id, DisplayName: id, CreatedAt: created})
+	for _, model := range models {
+		data = append(data, anthropicModelObject{
+			Type: "model", ID: model.ID, DisplayName: model.ID, CreatedAt: created,
+			SupportedReasoningEfforts: model.SupportedReasoningEfforts,
+		})
 	}
 	// first_id/last_id are pagination cursors; the whole list fits in one page, so they simply
 	// name its edges and has_more stays false.

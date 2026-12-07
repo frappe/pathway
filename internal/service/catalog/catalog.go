@@ -23,7 +23,7 @@ func New(routes repository.Routes) *Service {
 // resolve to (domain.CanUse, the inference path's own decision) that have a priced placement
 // natively answering the dialect. Access fails closed, so only a name the key holds can pass, and
 // the store is asked for those tables alone, in one read.
-func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialect string) ([]string, error) {
+func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialect string) ([]Listed, error) {
 	held := map[string]bool{}
 	for _, names := range []map[string]bool{id.Grant.Models, id.Key.Allow} {
 		for model := range names {
@@ -36,13 +36,21 @@ func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialec
 	if err != nil {
 		return nil, domain.Deny(503, "route store error")
 	}
-	out := make([]string, 0, len(tables))
+	out := make([]Listed, 0, len(tables))
 	for _, model := range slices.Sorted(maps.Keys(tables)) {
-		if slices.ContainsFunc(tables[model], func(route domain.Route) bool {
+		rows := tables[model]
+		if i := slices.IndexFunc(rows, func(route domain.Route) bool {
 			return route.IsPriced() && route.SpeaksDialect(dialect)
-		}) {
-			out = append(out, model)
+		}); i >= 0 {
+			out = append(out, Listed{ID: model, SupportedReasoningEfforts: rows[i].SupportedReasoningEfforts})
 		}
 	}
 	return out, nil
+}
+
+// Listed is one model a key may see. Every row of a model carries the same stamp, so the efforts
+// are read off the row that let it in.
+type Listed struct {
+	ID                        string
+	SupportedReasoningEfforts []string
 }

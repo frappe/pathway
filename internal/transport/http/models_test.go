@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/frappe/pathway/internal/config"
+	"github.com/frappe/pathway/internal/domain"
 	"github.com/frappe/pathway/internal/observability"
 	"github.com/frappe/pathway/internal/service/admission"
 	"github.com/frappe/pathway/internal/service/catalog"
@@ -158,6 +160,41 @@ func TestOwnedByIsTheProviderPrefix(t *testing.T) {
 	} {
 		if got := ownerOf(id); got != want {
 			t.Errorf("ownerOf(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// Both lists show the efforts a model's rows carry, and leave the key off a model that has none.
+func TestModelListsShowSupportedReasoningEfforts(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{}`))
+	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("qwen3-4b,qwen3-think")}
+	thinking := f.store.Routes["qwen3-4b"][0]
+	thinking.SupportedReasoningEfforts = []string{"none", "low", "high"}
+	f.store.Routes["qwen3-think"] = []domain.Route{thinking}
+
+	for _, path := range []string{"/openai/v1/models", "/anthropic/v1/models"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		f.handler.ServeHTTP(w, r)
+		var list struct {
+			Data []struct {
+				ID      string    `json:"id"`
+				Efforts *[]string `json:"supported_reasoning_efforts"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list.Data) != 2 {
+			t.Fatalf("%s = %d %s", path, w.Code, w.Body)
+		}
+		efforts := map[string]*[]string{}
+		for _, model := range list.Data {
+			efforts[model.ID] = model.Efforts
+		}
+		if efforts["qwen3-4b"] != nil {
+			t.Errorf("%s: a model without efforts carries the key: %s", path, w.Body)
+		}
+		if got := efforts["qwen3-think"]; got == nil || !slices.Equal(*got, thinking.SupportedReasoningEfforts) {
+			t.Errorf("%s: qwen3-think efforts = %v, want %v", path, got, thinking.SupportedReasoningEfforts)
 		}
 	}
 }
