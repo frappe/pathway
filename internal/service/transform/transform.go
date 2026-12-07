@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -32,16 +34,29 @@ type Context struct {
 	// SkipQuirks is each of the vendor's rewrites the route row switches off for this model, by
 	// the names vendor.Quirks lists.
 	SkipQuirks []string
+	// Fallback is true when the model serving is one of the caller's fallbacks, not the one asked for.
+	Fallback bool
+	// Efforts is the reasoning efforts the serving model lists, FallbackEffort the one it runs at as
+	// a fallback when the request names another. Both as the route row carries them.
+	Efforts        []string
+	FallbackEffort string
 	// Changed collects what a transform did that alters what the model does, as `field=value`, for
 	// the caller to be told. A rename is not one of these. Nil when nobody is listening.
 	Changed *[]string
 }
 
-// tell notes a change the caller is told of.
+// tell notes a change the caller is told of. A field told of twice keeps its last value: the
+// caller is told what the upstream got, not each step to it.
 func (c Context) tell(change string) {
-	if c.Changed != nil {
-		*c.Changed = append(*c.Changed, change)
+	if c.Changed == nil {
+		return
 	}
+	field, _, _ := strings.Cut(change, "=")
+	*c.Changed = slices.DeleteFunc(*c.Changed, func(told string) bool {
+		name, _, _ := strings.Cut(told, "=")
+		return name == field
+	})
+	*c.Changed = append(*c.Changed, change)
 }
 
 // Request is one body rewrite. Apply reports whether it changed anything, so a body that no
@@ -83,7 +98,7 @@ func Registered() []string {
 // Default is the chain the tests run: config.Defaults() with the two cache partitions that
 // isolate_caches appends, in that order. Order matters only in that a later transform sees an
 // earlier one's output.
-var Default = []string{"modelmap", "streamusage", "servicetier", "vendorfields", "cachesalt", "cachekey"}
+var Default = []string{"modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields", "cachesalt", "cachekey"}
 
 // Chain is an ordered, resolved set of transforms, replaceable in place under its own lock — the
 // middleware holds a pointer, and rebuilding the whole chain to change which rewrites run would be
