@@ -1,8 +1,8 @@
 module github.com/frappe/pathway
 
-go 1.24
+go 1.27
 
-toolchain go1.24.1
+toolchain go1.27.4
 
 require (
 	github.com/bytedance/sonic v1.15.5
