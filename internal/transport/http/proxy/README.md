@@ -83,4 +83,4 @@ document cannot be repaired this way and is still just dropped.
   idle close only runs on a connection with no request on it. Without the ping each request hangs
   until `upstream_read_timeout`, and the connection goes only when the kernel gives up
   retransmitting (about 15 minutes at Linux defaults). It is set through `Transport.HTTP2`, which
-  is why `go.mod` asks for Go 1.24.
+  needs Go 1.24 or later.
