@@ -180,7 +180,8 @@ type Over struct {
 }
 
 // LimitDenial is the 429 for a request over these limits. It names the one that resets last, so a
-// client that waits out Retry-After does not walk into the next, and says whose it is.
+// client that waits out Retry-After does not walk into the next. Whose it is, and on which model,
+// is Detail: for the log, not the caller.
 func LimitDenial(exceeded []Over, now time.Time) Denial {
 	var last Over
 	wait := 0
@@ -198,14 +199,14 @@ func LimitDenial(exceeded []Over, now time.Time) Denial {
 	if last.Limit.Metric == LimitTokens {
 		unit = "tokens"
 	}
-	on := ""
+	whose := "(" + last.Holder.Kind + ")"
 	if last.Holder.Model != "" {
-		on = " on " + last.Holder.Model
+		whose = "on " + last.Holder.Model + " " + whose
 	}
 	return Denial{
-		Status: 429,
-		Reason: fmt.Sprintf("rate limit exceeded: %d %s per %s%s (%s)",
-			last.Limit.Value, unit, last.Limit.Window, on, last.Holder.Kind),
+		Status:     429,
+		Reason:     fmt.Sprintf("rate limit exceeded: %d %s per %s", last.Limit.Value, unit, last.Limit.Window),
+		Detail:     whose,
 		RetryAfter: wait,
 	}
 }

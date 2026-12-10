@@ -7,12 +7,20 @@ package domain
 type Denial struct {
 	Status int
 	Reason string
+	// Detail is what the log lines add to Reason. The caller is not told.
+	Detail string
 	// RetryAfter is the seconds until the same request could pass; 0 names none.
 	RetryAfter int
 	Cause      error
 }
 
-func (d Denial) Error() string { return d.Reason }
+// Error is the denial as the log has it: Reason, then Detail. A caller is answered with Reason.
+func (d Denial) Error() string {
+	if d.Detail == "" {
+		return d.Reason
+	}
+	return d.Reason + " " + d.Detail
+}
 
 func (d Denial) Unwrap() error { return d.Cause }
 

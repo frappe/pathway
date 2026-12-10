@@ -134,15 +134,19 @@ func TestAMonthResetsOnTheFirst(t *testing.T) {
 	}
 }
 
-// Waiting out the minute would only meet the hour's limit, so the hour is the one named.
+// Waiting out the minute would only meet the hour's limit, so the hour is the one named. Whose it
+// is and the model are for the log alone.
 func TestLimitDenialNamesTheLimitThatResetsLast(t *testing.T) {
 	at := time.Date(2026, 10, 4, 12, 0, 30, 0, time.UTC)
 	denial := LimitDenial([]Over{
 		{Holder: Holder{Kind: HolderTeam, ID: "T-1", Model: "luna"}, Limit: Limit{LimitRequests, "1m", 200, ""}},
 		{Holder: Holder{Kind: HolderKey, ID: "abc", Model: "luna"}, Limit: Limit{LimitTokens, "1h", 50000, ""}},
 	}, at)
-	if denial.Status != 429 || denial.Reason != "rate limit exceeded: 50000 tokens per 1h on luna (key)" || denial.RetryAfter != 3570 {
+	if denial.Status != 429 || denial.Reason != "rate limit exceeded: 50000 tokens per 1h" || denial.RetryAfter != 3570 {
 		t.Errorf("denial = %+v", denial)
+	}
+	if logged := denial.Error(); logged != "rate limit exceeded: 50000 tokens per 1h on luna (key)" {
+		t.Errorf("logged = %q", logged)
 	}
 }
 
