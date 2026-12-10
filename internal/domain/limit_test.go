@@ -141,7 +141,7 @@ func TestLimitDenialNamesTheLimitThatResetsLast(t *testing.T) {
 		{Holder: Holder{Kind: HolderTeam, ID: "T-1", Model: "luna"}, Limit: Limit{LimitRequests, "1m", 200, ""}},
 		{Holder: Holder{Kind: HolderKey, ID: "abc", Model: "luna"}, Limit: Limit{LimitTokens, "1h", 50000, ""}},
 	}, at)
-	if denial.Status != 429 || denial.Reason != "rate limit exceeded: 50000 tokens per 1h on luna (key)" || denial.RetryAfter != 3570 {
+	if denial.Status != 429 || denial.Reason != "rate limit exceeded: 50000 tokens per 1h on luna" || denial.RetryAfter != 3570 {
 		t.Errorf("denial = %+v", denial)
 	}
 }

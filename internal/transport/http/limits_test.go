@@ -65,7 +65,7 @@ func TestARequestLimitRefusesPastItsCeiling(t *testing.T) {
 	if value, sent := resp.Header()["X-Should-Retry"]; sent {
 		t.Errorf("X-Should-Retry = %q on a wait of 30s, want a client left to retry", value)
 	}
-	if message, errorType := refusal(t, resp.Body.Bytes()); message != "rate limit exceeded: 2 requests per 1m on qwen3-4b (team)" || errorType != "rate_limit_error" {
+	if message, errorType := refusal(t, resp.Body.Bytes()); message != "rate limit exceeded: 2 requests per 1m on qwen3-4b" || errorType != "rate_limit_error" {
 		t.Errorf("error = %q, %q", message, errorType)
 	}
 	if f.seen.path != "" || f.store.UsageOf("abc123")["request_count"] != metered {
@@ -98,7 +98,7 @@ func TestATokenLimitRefusesOnceADebitCrossesIt(t *testing.T) {
 	if resp.Code != http.StatusTooManyRequests || resp.Header().Get("Retry-After") != "3570" {
 		t.Fatalf("third = %d, Retry-After %q; want 429, 3570", resp.Code, resp.Header().Get("Retry-After"))
 	}
-	if message, _ := refusal(t, resp.Body.Bytes()); message != "rate limit exceeded: 200 tokens per 1h on qwen3-4b (team)" {
+	if message, _ := refusal(t, resp.Body.Bytes()); message != "rate limit exceeded: 200 tokens per 1h on qwen3-4b" {
 		t.Errorf("message = %q", message)
 	}
 	// 240 is short of twice the ceiling, so the next hour is owed nothing.
@@ -161,7 +161,7 @@ func TestTheLimitThatResetsLastIsNamed(t *testing.T) {
 		t.Fatalf("first = %d", resp.Code)
 	}
 	resp := f.post("/openai/v1/chat/completions", limitedBody)
-	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1d on qwen3-4b (team)" {
+	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1d on qwen3-4b" {
 		t.Fatalf("second = %d, %q", resp.Code, message)
 	}
 	if resp.Header().Get("Retry-After") != "43170" || resp.Header().Get("X-Should-Retry") != "false" {
@@ -237,7 +237,7 @@ func TestAKeysOwnLimitSitsUnderTheTeams(t *testing.T) {
 		t.Fatalf("first under the key's own row = %d: %s", resp.Code, resp.Body)
 	}
 	resp := f.post("/openai/v1/chat/completions", limitedBody)
-	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1m (key)" {
+	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1m" {
 		t.Fatalf("second = %d, %q; want 429 from the key's own row", resp.Code, message)
 	}
 	counts := map[string]int64{}
@@ -263,7 +263,7 @@ func TestAKeysLimitCountsARequestOnceAcrossAFallback(t *testing.T) {
 		t.Fatalf("first = %d, backup dials = %d; want the fallback's answer", resp.Code, len(backup.bodies))
 	}
 	resp := f.post("/openai/v1/chat/completions", fallbackBody)
-	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1m (key)" {
+	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 1 requests per 1m" {
 		t.Fatalf("second = %d, %q; want 429 from the key's limit", resp.Code, message)
 	}
 	for counter, count := range f.store.Limits {
@@ -288,7 +288,7 @@ func TestKeysOfOneTeamShareTheWindow(t *testing.T) {
 		t.Fatalf("second key = %d", resp.Code)
 	}
 	resp := f.post("/openai/v1/chat/completions", limitedBody)
-	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 2 requests per 1m on qwen3-4b (team)" {
+	if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != "rate limit exceeded: 2 requests per 1m on qwen3-4b" {
 		t.Fatalf("third across the two = %d, %q; want the team's 429", resp.Code, message)
 	}
 }
@@ -387,7 +387,7 @@ func overLimitFixture(t *testing.T, team, own string) (*fixture, *backupEngine) 
 // refusal is the first model's.
 func TestAModelOverItsLimitMovesToAFallback(t *testing.T) {
 	f, backup := overLimitFixture(t, "requests:1m:1:qwen3-4b,requests:1m:1:backup", "")
-	const refused = "rate limit exceeded: 1 requests per 1m on qwen3-4b (team)"
+	const refused = "rate limit exceeded: 1 requests per 1m on qwen3-4b"
 
 	if resp := f.post("/openai/v1/chat/completions", fallbackBody); resp.Code != http.StatusOK || len(backup.bodies) != 0 {
 		t.Fatalf("first = %d, backup dials = %d; want the model asked for", resp.Code, len(backup.bodies))
@@ -447,7 +447,7 @@ func TestAKeysTokenLimitAtTwiceItsCeilingSpendsItsNextWindow(t *testing.T) {
 	twin := f.store.Keys[domain.SHA256Hex(secret)]
 	twin.KeyPrefix = "def456"
 	f.store.Keys[domain.SHA256Hex("twin-secret")] = twin
-	const otherBody, refused = `{"model":"other","messages":[]}`, "rate limit exceeded: 60 tokens per 1m (key)"
+	const otherBody, refused = `{"model":"other","messages":[]}`, "rate limit exceeded: 60 tokens per 1m"
 
 	if resp := f.post("/openai/v1/chat/completions", limitedBody); resp.Code != http.StatusOK {
 		t.Fatalf("first = %d: %s", resp.Code, resp.Body)

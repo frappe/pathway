@@ -279,7 +279,7 @@ func (m *limitModel) ask(team string, teamRows []domain.Limit, key string, keyRo
 			if on(r) != "" {
 				where = " on " + on(r)
 			}
-			verdict.messages[fmt.Sprintf("rate limit exceeded: %d %s per %s%s (%s)", r.row.Value, unit, r.row.Window, where, r.kind)] = true
+			verdict.messages[fmt.Sprintf("rate limit exceeded: %d %s per %s%s", r.row.Value, unit, r.row.Window, where)] = true
 		}
 	}
 	if len(verdict.messages) > 0 {
