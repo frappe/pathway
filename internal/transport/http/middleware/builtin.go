@@ -386,7 +386,7 @@ func newRoute(deps Deps) (Middleware, error) {
 			var denial domain.Denial
 			if r.Context().Err() == nil && errors.As(err, &denial) && domain.MovesModel(domain.FailureClass(denial.Status, nil)) {
 				if winner, model := nextFallback(deps, r, state); model != "" {
-					logAttempt(deps, r, state, started, denial.Error(), "model", model)
+					logAttempt(deps, r, state, started, denial.Reason, "model", model)
 					serveFallback(w, r, state, model, winner)
 					decision, err = winner, nil
 				}
@@ -638,7 +638,7 @@ func deny(w http.ResponseWriter, r *http.Request, err error) {
 			w.WriteHeader(proxy.StatusClientClosed)
 			return
 		}
-		state.Denied, state.DeniedReason = denial.Status, denial.Error()
+		state.Denied, state.DeniedReason = denial.Status, denial.Reason
 	}
 	respond.DenialFor(w, r, err)
 }

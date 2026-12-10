@@ -1,10 +1,8 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,36 +30,6 @@ func limitedFixture(t *testing.T, limits string, clock *time.Time) *fixture {
 		s.Admission.Now, s.Metering.Now = now, now
 	})
 	return f
-}
-
-// Whose limit it was is the log's to say. The caller reads the limit, and the model when it is on
-// one: a key's own counts every model together and names none.
-func TestALimitRefusalNamesItsHolderOnlyInTheLog(t *testing.T) {
-	clock := time.Date(2026, 10, 4, 12, 0, 30, 0, time.UTC)
-	f := limitedFixture(t, "requests:1m:1", &clock)
-	access, now := &bytes.Buffer{}, func() time.Time { return clock }
-	f.handler = buildHandler(t, f.store, config.Config{}, 0, func(s *Services) {
-		s.Admission.Now, s.Metering.Now = now, now
-		s.Access = slog.New(slog.NewJSONHandler(access, nil))
-	})
-	refused := func(told, logged string) {
-		t.Helper()
-		f.post("/openai/v1/chat/completions", limitedBody)
-		resp := f.post("/openai/v1/chat/completions", limitedBody)
-		if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusTooManyRequests || message != told {
-			t.Errorf("refusal = %d, %q; want %q", resp.Code, message, told)
-		}
-		lines := accessLines(t, access)
-		if reason := lines[len(lines)-1]["reason"]; reason != logged {
-			t.Errorf("access line reason = %q, want %q", reason, logged)
-		}
-	}
-
-	refused("rate limit exceeded: 1 requests per 1m on qwen3-4b", "rate limit exceeded: 1 requests per 1m on qwen3-4b (team)")
-	// The next minute, under the key's own row as well: over both, its hour resets last.
-	f.withKey(func(k *domain.KeyRecord) { k.KeyLimits, _ = domain.ParseLimits("requests:1h:1") })
-	clock = clock.Add(time.Minute)
-	refused("rate limit exceeded: 1 requests per 1h", "rate limit exceeded: 1 requests per 1h (key)")
 }
 
 func refusal(t *testing.T, body []byte) (message, errorType string) {
