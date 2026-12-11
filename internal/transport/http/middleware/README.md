@@ -10,12 +10,12 @@ the order is `GatewayChain` in `middleware.go`.
 | `drain` | while shutting down: 503 + `Retry-After` + "gateway is restarting" |
 | `auth` | bearer → key → groups, once, into the request state |
 | `quota` | the geography pin → 403; the credit flag the control plane pushed, or the key's cap spent → 402 |
-| `body` | bounded read + JSON decode, or a streaming form parse; `model` and the session hint come out here. Not a JSON object, or no `model` in it (or in the form, or an upgrade's query) → 400; over `max_body_bytes` → 413; not all here within 60s → 408 |
-| `modelaccess` | `CanUse` → 403; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the body's `fallbacks` first when it names any |
+| `body` | bounded read + JSON decode, or a streaming form parse; `model` and the session hint come out here. Not a JSON object, or no `model` in it (or in the form, or an upgrade's query), or a malformed `fallbacks` or `server_fallbacks`, or both of them → 400; over `max_body_bytes` → 413; not all here within 60s → 408 |
+| `modelaccess` | `CanUse` → 403; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the fallbacks first when there are any. The operator's list is read here, off the model's route rows, for a body that says `server_fallbacks` |
 | `payloadlog` | the prompt as the client sent it and the output as it received it, one line per request to `GROVE_PAYLOAD_LOG`. Runs only when that file is set **and** the key's `log_payloads` is on. See [The payload log](#the-payload-log) |
 | `route` | surface / sticky / region / capacity / least-in-flight, waiting up to `capacity_wait` for room; claims an in-flight slot, except on a vendor row |
 | `meter` | **deferred** release + usage record — runs on disconnect, panic and dead upstream alike |
-| `fallback` | runs the stages below again on the next model in the body's `fallbacks` when the one serving cannot (`domain.MovesModel`: a 5xx, a timeout, a retired model, or a key failure `retry` could not rotate away). See [Fallback models](../../../service/routing/README.md#fallback-models) |
+| `fallback` | runs the stages below again on the next model in the body's `fallbacks`, or in the operator's list when the body says `server_fallbacks`, when the one serving cannot (`domain.MovesModel`: a 5xx, a timeout, a retired model, or a key failure `retry` could not rotate away). See [Fallback models](../../../service/routing/README.md#fallback-models) |
 | `retry` | runs the stages below again with another credential when a vendor's answer is the key's fault (`domain.Rotates`: a rate limit, a rejected key, an exhausted account, a model or a region the key is refused); counts every attempt against its key |
 | `transform` | the registered body rewrites; re-encodes only if one changed something |
 | `upstreamauth` | sets the forwarding headers, then the target's own auth: an engine's internal key and the ingress headers (`engineAuth`), or a vendor's key in its scheme (`vendorAuth`) |

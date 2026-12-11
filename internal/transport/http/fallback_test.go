@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -750,5 +751,129 @@ func TestAnEffortTheGatewayAddedIsNotHeldAgainstAFallback(t *testing.T) {
 	}
 	if sent := string(backup.bodies[0]); strings.Contains(sent, "reasoning_effort") {
 		t.Errorf("the backup was sent an effort the caller never named: %s", sent)
+	}
+}
+
+const serverFallbackBody = `{"model":"qwen3-4b","messages":[],"server_fallbacks":true}`
+
+// The operator's list stands in for a request that asks for it, and for no other: the switch is
+// the caller's consent, and neither field of the gateway's reaches an upstream.
+func TestServerFallbacksUseTheOperatorsList(t *testing.T) {
+	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
+	f.store.Routes["qwen3-4b"][0].Fallbacks = []string{"backup"}
+
+	resp := f.post("/openai/v1/chat/completions", serverFallbackBody)
+	if resp.Code != http.StatusOK || resp.Header().Get("X-Grove-Fallback") != "backup" || len(backup.bodies) != 1 {
+		t.Fatalf("asked: status = %d, headers = %v, backup dials = %d", resp.Code, resp.Header(), len(backup.bodies))
+	}
+	if sent := backup.bodies[0]; !bytes.Contains(sent, []byte(`"model":"backup"`)) || bytes.Contains(sent, []byte("fallbacks")) {
+		t.Errorf("backup's body = %s", sent)
+	}
+
+	for _, body := range []string{
+		`{"model":"qwen3-4b","messages":[]}`,
+		`{"model":"qwen3-4b","messages":[],"server_fallbacks":false}`,
+	} {
+		resp := f.post("/openai/v1/chat/completions", body)
+		if resp.Code != http.StatusBadGateway || len(backup.bodies) != 1 || bytes.Contains(f.seen.body, []byte("fallbacks")) {
+			t.Errorf("%s: status = %d, backup dials = %d, primary saw %s; want the primary's own 502",
+				body, resp.Code, len(backup.bodies), f.seen.body)
+		}
+	}
+
+	// A fresh primary: the one above has failed its way out of the pick.
+	f, backup = fallbackFixture(t, failing(http.StatusBadGateway))
+	if resp := f.post("/openai/v1/chat/completions", serverFallbackBody); resp.Code != http.StatusBadGateway || len(backup.bodies) != 0 {
+		t.Errorf("no list: status = %d, backup dials = %d; want the primary's own 502", resp.Code, len(backup.bodies))
+	}
+}
+
+// A model with nowhere to go is stood in for from the operator's list before any dial.
+func TestServerFallbacksStandInBeforeAnyDial(t *testing.T) {
+	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
+	f.store.Routes["qwen3-4b"][0].Fallbacks = []string{"backup"}
+	f.store.Routes["qwen3-4b"][0].Healthy = false
+
+	resp := f.post("/openai/v1/chat/completions", serverFallbackBody)
+	if resp.Code != http.StatusOK || resp.Header().Get("X-Grove-Fallback") != "backup" || len(backup.bodies) != 1 || f.seen.path != "" {
+		t.Errorf("status = %d, fallback = %q, backup dials = %d, primary saw %q",
+			resp.Code, resp.Header().Get("X-Grove-Fallback"), len(backup.bodies), f.seen.path)
+	}
+}
+
+// One list or the other: a body that names its own and flips the switch is refused whatever the
+// switch says, and so is a switch that is not a boolean.
+func TestServerFallbacksBesideACallersListAreRefused(t *testing.T) {
+	f, backup := fallbackFixture(t, jsonEngine(`{}`))
+	f.store.Routes["qwen3-4b"][0].Fallbacks = []string{"backup"}
+	for fields, want := range map[string]string{
+		`"fallbacks":["backup"],"server_fallbacks":true`:  "fallbacks and server_fallbacks cannot both be set",
+		`"fallbacks":["backup"],"server_fallbacks":false`: "fallbacks and server_fallbacks cannot both be set",
+		`"server_fallbacks":"yes"`:                        "server_fallbacks must be true or false",
+		`"server_fallbacks":1`:                            "server_fallbacks must be true or false",
+	} {
+		resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b",`+fields+`}`)
+		if message, _ := refusal(t, resp.Body.Bytes()); resp.Code != http.StatusBadRequest || message != want {
+			t.Errorf("%s: %d %q, want 400 %q", fields, resp.Code, message, want)
+		}
+	}
+	if f.seen.path != "" || len(backup.bodies) != 0 {
+		t.Errorf("a refused body was dialled: primary %q, backup %d", f.seen.path, len(backup.bodies))
+	}
+}
+
+// The operator's list may be longer than a request is tried on. It is walked in its order, three
+// are handed the request, and one passed over without a dial (not granted, another path) is not
+// one of the three.
+func TestThreeFallbacksAreTriedHoweverLongTheList(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e"}
+	for _, c := range []struct {
+		name    string
+		arrange func(f *fixture)
+		want    []string
+	}{
+		{"all the caller's", func(*fixture) {}, []string{"a", "b", "c"}},
+		{"a and c not granted", func(f *fixture) {
+			delete(f.store.Groups["acme"].Models, "a")
+			delete(f.store.Groups["acme"].Models, "c")
+		}, []string{"b", "d", "e"}},
+		{"b lists another path", func(f *fixture) {
+			f.store.Routes["b"][0].Paths = []string{"/v1/embeddings"}
+		}, []string{"a", "c", "d"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := fallbackFixture(t, failing(http.StatusBadGateway))
+			var dialled []string
+			for _, name := range names {
+				addModel(t, f, name, func(w http.ResponseWriter, r *http.Request) {
+					dialled = append(dialled, name)
+					failing(http.StatusBadGateway)(w, r)
+				})
+			}
+			f.store.Routes["qwen3-4b"][0].Fallbacks = names
+			c.arrange(f)
+
+			resp := f.post("/openai/v1/chat/completions", serverFallbackBody)
+			if resp.Code != http.StatusBadGateway || !slices.Equal(dialled, c.want) {
+				t.Errorf("status = %d, dialled %v, want %v and the last one's 502", resp.Code, dialled, c.want)
+			}
+		})
+	}
+}
+
+// A model that lists its paths is refused on any other before the dial, as the model asked for
+// and as a fallback: the caller's body goes to the caller's path or nowhere.
+func TestAPathTheModelDoesNotListIsNotDialled(t *testing.T) {
+	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
+	f.store.Routes["qwen3-4b"][0].Paths = []string{"/v1/chat/completions"}
+	f.store.Routes["backup"][0].Paths = []string{"/v1/messages"}
+
+	resp := f.post("/anthropic/v1/messages", `{"model":"qwen3-4b","messages":[]}`)
+	if resp.Code != http.StatusNotFound || !strings.Contains(resp.Body.String(), "qwen3-4b does not serve /v1/messages") || f.seen.path != "" {
+		t.Errorf("unlisted path: %d %s, primary saw %q", resp.Code, resp.Body, f.seen.path)
+	}
+	resp = f.post("/openai/v1/chat/completions", fallbackBody)
+	if resp.Code != http.StatusBadGateway || len(backup.bodies) != 0 {
+		t.Errorf("fallback on another path: status = %d, backup dials = %d; want the primary's 502", resp.Code, len(backup.bodies))
 	}
 }

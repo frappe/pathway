@@ -8,7 +8,7 @@ Anthropic API names it (`authentication_error`, `rate_limit_error`, …), except
 
 | | Means | Client should |
 |---|---|---|
-| 400 | the body is not a JSON object, names no `model`, or its `fallbacks` is not a list of at most 3 names | fix the request |
+| 400 | the body is not a JSON object, names no `model`, its `fallbacks` is not a list of at most 3 names, its `server_fallbacks` is not a boolean, or it carries both | fix the request |
 | 401 | no key, unknown key, revoked key | fix the credential |
 | 403 | the key exists but may not use this model | ask for access |
 | 408 | the body did not arrive within 60s of the headers | resend on a working connection |

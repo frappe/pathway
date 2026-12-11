@@ -97,14 +97,24 @@ caps; `limited` from the pull is the backstop once the team as a whole is out.
 
 `engine_url` is a **base**; the path the client asked for is appended to it. `in_flight` is
 computed here and never pushed — the control plane has no view of what is running right now.
+`paths` is the endpoints the model answers on (`["/v1/chat/completions","/v1/messages"]`), as the
+control plane lists them: on a provider row the ones of that row's `dialect`, on a row we run every
+one. It is the path gate. Five paths are gated (`endpointOutputs` in `domain/endpoint.go`): chat,
+messages, `/v1/embeddings`, `/v1/audio/transcriptions` and `/translations`. One of them that the row
+does not list is our own 404 `<model> does not serve <path>` before anything is dialled, for the
+model asked for and for a fallback; any other path is nobody's to refuse. `/v1/models` on a surface
+lists a model only when a row has a path of that surface's (`Route.AnswersOn`; the audio paths are
+OpenAI's).
 `input_modalities` and `output_modalities` are what the model takes and gives (`["text","image"]`,
-`["text"]`), stamped on every row of the model. The outputs are the path gate: chat and messages
-need `text`, `/v1/embeddings` needs `embeddings`, `/v1/audio/transcriptions` and `/translations`
-need `transcription`; a model that does not give it is our own 404 before anything is dialled, and
-any other path is nobody's to refuse. The inputs are read only for a fallback, which is passed over
-when it lacks what the request carries (see [Fallback models](../../service/routing/README.md#fallback-models)). A row that declares nothing — one pushed before
-the control plane said — is unrestricted and not judged. There is no `modality` field: a push
-that carries one is refused like any unknown field.
+`["text"]`), stamped on every row of the model. The inputs are read only for a fallback, which is
+passed over when it lacks what the request carries (see [Fallback models](../../service/routing/README.md#fallback-models)). The outputs are the
+path gate of a row with no `paths`, one pushed before the control plane listed them: chat and
+messages need `text`, `/v1/embeddings` needs `embeddings`, the audio paths need `transcription`,
+and a row that declares nothing is unrestricted. There is no `modality` field: a push that carries
+one is refused like any unknown field.
+`fallbacks` is the operator's stand-ins for the model, nearest first, stamped on every row of it and
+absent when there are none. Read only for a request whose body says `"server_fallbacks": true` (see
+[Fallback models](../../service/routing/README.md#fallback-models)); stored in the order pushed.
 `supported_reasoning_efforts` is the reasoning efforts the model takes (`["none","low","high"]`),
 stamped on every row of the model and absent when it has none. `/v1/models` lists it, and `route`
 refuses a request naming another when this is the model asked for: 400
@@ -210,9 +220,9 @@ malformed and the row serves nothing.
 A provider route is also **deny-by-default on the surface check**. `Serves` is generous to an engine
 because an engine answers on more than the OpenAI core (`/tokenize`, `/v1/rerank`), but a vendor is a
 closed set we already know, so `ServesRoute` holds it to its dialect's paths — `/v1/chat/completions`
-and `/v1/embeddings` for `openai`, `/v1/messages` for `anthropic` — and, like an engine, to what its
-model gives (`output_modalities`: a chat model is not dialled for embeddings, nor an embedding model
-for chat). Anything else is our 404 at `routing.Pick`, above `meter`, instead of a round trip that
+and `/v1/embeddings` for `openai`, `/v1/messages` for `anthropic` — and, like an engine, to the
+`paths` its model lists (a chat model is not dialled for embeddings, nor an embedding model for
+chat). Anything else is our 404 at `routing.Pick`, above `meter`, instead of a round trip that
 comes back as theirs. The paths are one table, `vendorPaths` in `domain/dialect.go`, path → dialect:
 serving another (`/v1/responses` for `openai`, say) is a row there.
 

@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Route is one placement of a model: the vLLM instance's URL plus the internal
 // key to reach it. Mirrors an entry of Redis deploy:<model> (§8A.D).
@@ -41,6 +44,14 @@ type Route struct {
 	// unrestricted.
 	InputModalities  []string `json:"input_modalities,omitempty"`
 	OutputModalities []string `json:"output_modalities,omitempty"`
+	// Paths is the endpoints the model answers on ("/v1/chat/completions"), as the control plane
+	// lists them: on a provider row those of the row's dialect, on a row we run every one. A path in
+	// endpointOutputs that is not here is refused before the dial (ServesRoute). Empty on a row
+	// pushed before the control plane listed them, which is judged by its outputs instead.
+	Paths []string `json:"paths,omitempty"`
+	// Fallbacks is the operator's stand-ins for the model, nearest first, stamped on every row of
+	// it. Read only for a request that asks for them (`server_fallbacks`).
+	Fallbacks []string `json:"fallbacks,omitempty"`
 	// SupportedReasoningEfforts is the reasoning efforts the model takes ("none", "low", …), stamped
 	// like the modalities. The model list shows it, and a request naming another is a 400 before the
 	// dial. Empty takes any.
@@ -291,7 +302,8 @@ func MovesModel(class string) bool {
 	return Rotates(class) || class == ClassModelGone || class == ClassTransient || class == ClassTimeout
 }
 
-// MaxFallbacks is how many other models one request may name to fall back on: each can cost a dial.
+// MaxFallbacks is how many other models one request may name to fall back on, and how many of the
+// operator's longer list it is tried on: each can cost a dial.
 const MaxFallbacks = 3
 
 // CountedStatus is the status an attempt lands on its key under (KeyStatusClass): the one its
@@ -339,6 +351,19 @@ func (r Route) SpeaksDialect(dialect string) bool {
 		return !r.IsProvider()
 	}
 	return r.Dialect == dialect
+}
+
+// AnswersOn reports whether the model list of this dialect shows the row: it speaks the dialect
+// and, when it lists its paths, one of them is that dialect's. A path no vendor serves (audio) is
+// OpenAI's, the surface our engines answer it on.
+func (r Route) AnswersOn(dialect string) bool {
+	if !r.SpeaksDialect(dialect) {
+		return false
+	}
+	return len(r.Paths) == 0 || slices.ContainsFunc(r.Paths, func(path string) bool {
+		owner := PathDialect(path)
+		return owner == dialect || (owner == "" && dialect == DialectOpenAI)
+	})
 }
 
 // IsIngress reports whether this row hands off to an ingress rather than naming an engine.
