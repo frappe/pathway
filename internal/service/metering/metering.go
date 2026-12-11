@@ -17,6 +17,7 @@ type Report struct {
 	RequestID string // the id the gateway stamped: what makes a spooled replay land once
 	Prefix    string // API Key doc name — which bucket this accrues to, and whose limits are debited
 	MeterID   string // the key's record id — whose spend moves
+	Pool      string // the team whose pool the cost also counts in; blank for a key with its own cap
 	Model     string // from the request body; names the request on the log lines
 	// Usage is the raw JSON captured from the response — the final streaming frame or the whole
 	// non-streaming body. May be empty.
@@ -93,6 +94,7 @@ func (s *Service) Record(ctx context.Context, rep Report) {
 	cost := PricedFields(fields, rep.Pricing)
 	accrual := repository.Accrual{
 		ID: rep.RequestID, Prefix: rep.Prefix, Fields: fields, Cost: cost, Key: rep.MeterID, Budget: rep.Budget,
+		Pool: rep.Pool,
 	}
 	if err := s.usage.Accrue(ctx, accrual); err != nil {
 		s.log.Error("usage not recorded; spooled", "rid", rep.RequestID, "prefix", rep.Prefix, "model", rep.Model, "err", err)

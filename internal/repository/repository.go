@@ -229,6 +229,7 @@ type KeyUpsert struct {
 	Limits       string // the team's as an older control plane pushed them here; blank = the team record's
 	KeyLimits    string // rows of the key's own as an older control plane pushed them; blank = the team record's
 	CapMessage   string // the 402 text as an older control plane pushed it here; the team record's otherwise
+	Pooled       bool   // gated on the team's allowance (TeamUpsert.Budget), not on a cap of its own
 }
 
 type GroupUpsert struct {
@@ -243,6 +244,7 @@ type TeamUpsert struct {
 	Limits      string // comma list of metric:window:value[:model] — the team's, counted under the team
 	KeyLimits   string // same shape, counted under each of the team's keys that has none of its own
 	CapMessage  string // the 402 text once one of its keys' caps is spent; blank = the default
+	Budget      int64  // the allowance its pooled keys share for the month, nano-USD; 0 = none
 }
 
 // ErrUnnamedAccrual refuses an accrual with no ID: without one it would share its landed-once
@@ -261,6 +263,9 @@ type Accrual struct {
 	// the key's balance is reported against, so the drain carries this store's own view of it.
 	Key    string `json:"key"`
 	Budget int64  `json:"budget"`
+	// Pool is the team whose slice the cost also counts in, named when the key was resolved so it
+	// lands even if the key is gone by then; blank for a key with its own cap.
+	Pool string `json:"pool,omitempty"`
 }
 
 // The state-push shapes (plan_agent_state_sync.md). A nil section is untouched; a present one is

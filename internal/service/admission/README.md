@@ -10,7 +10,8 @@ team's — `limited` (its balance is spent), `log_payloads`, and the rate limits
 Team>`, one record however many keys the team holds, so suspending a team is one write. The cap and
 its counter stay on the key: a key lives on one geography's store, that store holds the key's whole
 cap and counts all its spend, so the gate is exact however many other keys the team holds
-elsewhere. A key whose team record the store does not hold is read as pushed — the fields a control
+elsewhere. A `pooled` key is the exception: its allowance and its counters are its team's
+([Credit gates](#credit-gates)). A key whose team record the store does not hold is read as pushed — the fields a control
 plane from before teams wrote onto it — until the cleanup release, when it is a 503.
 
 `Evaluate` then runs three gates, in this order:
@@ -41,6 +42,13 @@ cap against this month's counter on the record (see [The records themselves](../
 says its team's `cap_message` when the control plane pushed one (a trial team's "upgrade to go on");
 the team's verdict keeps the default text. Without a message a client cannot tell which one
 refused it.
+
+A `pooled` key swaps the second gate for its team's pool. `Under` puts the team's `budget` and
+this month's four slice counters on the key, and the gate is the current slice's counter against
+`budget / 4` (`domain.SliceOf`: UTC days 1-7, 8-14, 15-21, and 22 to the end). The month is not
+checked, and the key's own `budget` is not read. Its 402 names when the slice ends:
+`weekly plan limit reached, resets 22 Dec 00:00 UTC`. With no allowance on the team, or no team
+record, it is the default text. The team's `cap_message` is not used for a pooled key.
 
 ## Rate limiting
 
