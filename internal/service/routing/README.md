@@ -79,13 +79,33 @@ A caller may name other models to take the request when the one asked for cannot
 {"model": "qwen/qwen3-4b", "messages": [], "fallbacks": ["anthropic/claude-sonnet-5-5"]}
 ```
 
-At most 3 names; anything else in `fallbacks` is a 400. The field never reaches an upstream. The
-gateway never picks a fallback of its own: the caller named the model, and pays its price.
+At most 3 names; anything else in `fallbacks` is a 400. The field never reaches an upstream.
+
+Or the caller asks for the operator's list instead of naming one:
+
+```json
+{"model": "qwen/qwen3-4b", "messages": [], "server_fallbacks": true}
+```
+
+The list is the control plane's, pushed as `fallbacks` on the model's route rows, nearest stand-in
+first. It is read only for a request that sends the switch, which must be `true` or `false` (else a
+400) and never reaches an upstream either. A body with both fields is a 400 whatever the switch
+says: one list or the other. A model with no list, or with no rows at all, has no stand-in and
+answers for itself. A stand-in's own list is not followed.
+
+The gateway never picks a fallback of its own: the caller named the model or flipped the switch,
+and pays the price of the model that answers.
+
+The operator's list may be longer than 3. A request is still handed to at most 3 fallbacks
+(`domain.MaxFallbacks`), taken in list order; one passed over without a dial, for any reason below,
+is not one of the 3. So a key granted only the fourth and fifth of a list is tried on those.
 
 The list is not judged when the request arrives: a fallback that cannot serve is found at its
 turn and passed over. One with no route on this surface and path — nothing translates between the
-OpenAI and Anthropic shapes, and a model answers only the paths its outputs allow — is skipped
-without a dial, as is one the caller is not granted or one with no routes right now. So is one
+OpenAI and Anthropic shapes, and a model answers only the paths it lists (`paths`) — is skipped
+without a dial, as is one the caller is not granted or one with no routes right now. A fallback is
+counted against its rate limits only once it has a route to go to, so one passed over for its path
+uses up none of them; one at its limit is passed over too, and gives back the slot it was picked on. So is one
 that declares its inputs and lacks what the request carries: a model that takes `["text"]` is not
 sent a request with an image in it. The image and file parts of `messages` are what is
 looked for, on either shape; the model asked for is never held to this, only its stand-ins. So is

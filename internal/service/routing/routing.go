@@ -210,6 +210,20 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 	return s.pickEngine(ctx, req, table, session, ttl)
 }
 
+// Fallbacks is the operator's stand-ins for model, nearest first: every row of it carries the same
+// list. None for a model with no rows, or when the store cannot be read: the model's own answer
+// then stands.
+func (s *Service) Fallbacks(ctx context.Context, model string) []string {
+	table, err := s.routes.Get(ctx, model)
+	if err != nil {
+		s.log.Error("route store unreadable", "model", model, "err", err)
+	}
+	if len(table) == 0 {
+		return nil
+	}
+	return table[0].Fallbacks
+}
+
 // ErrStoreUnreachable is what CanServe reports. A fixed string: it reaches a public health check.
 var ErrStoreUnreachable = errors.New("store unreachable")
 

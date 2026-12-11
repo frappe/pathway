@@ -164,6 +164,41 @@ func TestOwnedByIsTheProviderPrefix(t *testing.T) {
 	}
 }
 
+// A model that lists its paths is on the list of each surface it has a path on, and no other.
+func TestModelListsFollowTheListedPaths(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{}`))
+	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("qwen3-4b,chat-only,messages-only")}
+	row := f.store.Routes["qwen3-4b"][0]
+	chat, messages := row, row
+	chat.Paths, messages.Paths = []string{"/v1/chat/completions"}, []string{"/v1/messages"}
+	f.store.Routes["chat-only"], f.store.Routes["messages-only"] = []domain.Route{chat}, []domain.Route{messages}
+
+	for path, want := range map[string][]string{
+		"/openai/v1/models":    {"chat-only", "qwen3-4b"},
+		"/anthropic/v1/models": {"messages-only", "qwen3-4b"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		f.handler.ServeHTTP(w, r)
+		var list struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+			t.Fatalf("%s = %d %s", path, w.Code, w.Body)
+		}
+		var got []string
+		for _, model := range list.Data {
+			got = append(got, model.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s lists %v, want %v", path, got, want)
+		}
+	}
+}
+
 // Both lists show the efforts a model's rows carry, and leave the key off a model that has none.
 func TestModelListsShowSupportedReasoningEfforts(t *testing.T) {
 	f := newFixture(t, jsonEngine(`{}`))

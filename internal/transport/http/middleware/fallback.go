@@ -20,7 +20,8 @@ func init() {
 // cannot (domain.MovesModel), or is itself a fallback and refused the request. Below meter, so
 // the request is billed once, on the model that answered; above retry, so a model's whole key ring
 // is walked before the next model is tried. A fallback is the caller's choice, never the
-// gateway's: only the models in the body's `fallbacks`, each granted to them like the first.
+// gateway's: only the models in the body's `fallbacks`, or the operator's list when the body asks
+// for it (`server_fallbacks`), each granted to them like the first.
 // Decided on the status line, so a stream that has begun is never moved. With no model left, the
 // last answer is the client's. Every answer that is not the first model's says so in
 // X-Grove-Fallback, and every held attempt leaves its line on the access log.
@@ -80,65 +81,88 @@ func serveFallback(w http.ResponseWriter, r *http.Request, state *State, model s
 	w.Header().Set("X-Grove-Fallback", model)
 }
 
-// nextFallback takes the caller's fallbacks in order until one is theirs to use, takes what the
-// request carries and has an engine to go to, and claims a slot on it. A blank model means the
-// list is spent.
+// nextFallback takes the fallbacks in order until one is the caller's to use, serves this path,
+// takes what the request carries and has an engine to go to, and claims a slot on it. One passed
+// over costs no dial and is not counted; domain.MaxFallbacks handed back spends the list, however
+// long the operator's is. A blank model means the list is spent.
 func nextFallback(deps Deps, r *http.Request, state *State) (routing.Decision, string) {
 	// Read off the client's own bytes: the decoded body is the transforms' to change.
 	sent := domain.SentInputs(state.Body)
-	for len(state.Fallbacks) > 0 {
+	for len(state.Fallbacks) > 0 && state.FallbacksTried < domain.MaxFallbacks {
 		model := state.Fallbacks[0]
 		state.Fallbacks = state.Fallbacks[1:]
-		err := deps.Admission.Authorize(state.Identity, model)
+		decision, err := claimFallback(deps, r, state, model, sent)
 		if err == nil {
-			// The team's limits on this model, not the first one's: a fallback at its ceiling is
-			// skipped like one not granted. The key's own count once, with the first model admitted.
-			admit := deps.Admission.AdmitFallback
-			if state.OverLimit != nil {
-				admit = deps.Admission.Admit
-			}
-			if err = admit(r.Context(), state.Identity, model); err == nil {
-				state.OverLimit = nil
-			}
-		}
-		if err == nil {
-			var decision routing.Decision
-			// No session: the caller's pin is to an engine of the model they asked for.
-			request := pickRequest(r, state, model, "")
-			request.Inputs = sent
-			if decision, err = deps.Routing.Pick(r.Context(), request); err == nil {
-				return decision, model
-			}
+			state.FallbacksTried++
+			return decision, model
 		}
 		deps.Log.Info("fallback skipped", "rid", state.RequestID, "model", model, "err", err)
 	}
+	state.Fallbacks = nil
 	return routing.Decision{}, ""
 }
 
-// fallbackModels reads the body's `fallbacks`. Refused rather than trimmed when it is not a short
-// list of names: a caller who named a fallback should learn it would never be tried.
-func fallbackModels(body transform.Body) ([]string, error) {
-	raw, named := body["fallbacks"]
-	if !named {
-		return nil, nil
+// claimFallback is one fallback's turn: the grant, then a slot on an engine of it, then its limits.
+func claimFallback(deps Deps, r *http.Request, state *State, model string, sent []string) (routing.Decision, error) {
+	if err := deps.Admission.Authorize(state.Identity, model); err != nil {
+		return routing.Decision{}, err
 	}
-	var models []string
-	if sonic.Unmarshal(raw, &models) != nil || len(models) > domain.MaxFallbacks || slices.Contains(models, "") {
-		return nil, domain.Deny(http.StatusBadRequest,
-			"fallbacks must be a list of at most "+itoa(domain.MaxFallbacks)+" model names")
+	// No session: the caller's pin is to an engine of the model they asked for.
+	request := pickRequest(r, state, model, "")
+	request.Inputs = sent
+	decision, err := deps.Routing.Pick(r.Context(), request)
+	if err != nil {
+		return routing.Decision{}, err
 	}
-	return models, nil
+	// Counted after the pick: a fallback that does not serve this path, or has nowhere to go, is
+	// passed over on every failure of the first model and must not use up its limit each time.
+	// The team's limits on this model, not the first one's: a fallback at its ceiling is skipped
+	// like one not granted. The key's own count once, with the first model admitted.
+	admit := deps.Admission.AdmitFallback
+	if state.OverLimit != nil {
+		admit = deps.Admission.Admit
+	}
+	if err := admit(r.Context(), state.Identity, model); err != nil {
+		deps.Routing.Release(withoutCancel(r.Context()), decision.Route, decision.RequestID)
+		return routing.Decision{}, err
+	}
+	state.OverLimit = nil
+	return decision, nil
 }
 
-// rewriteBody makes the decoded body the upstream's: without `fallbacks`, the gateway's own
-// field, and naming the fallback when one is serving. The client's bytes go on untouched when
-// neither applies.
+// fallbackModels reads the body's `fallbacks` and `server_fallbacks`: the caller's own list, or
+// the switch that asks for the operator's. Refused rather than trimmed when the list is not a
+// short list of names: a caller who named a fallback should learn it would never be tried. Both
+// fields together are refused whatever the switch says: one list or the other.
+func fallbackModels(body transform.Body) (models []string, server bool, err error) {
+	raw, named := body["fallbacks"]
+	rawServer, asked := body["server_fallbacks"]
+	switch {
+	case named && asked:
+		return nil, false, domain.Deny(http.StatusBadRequest, "fallbacks and server_fallbacks cannot both be set")
+	case asked && sonic.Unmarshal(rawServer, &server) != nil:
+		return nil, false, domain.Deny(http.StatusBadRequest, "server_fallbacks must be true or false")
+	case !named:
+		return nil, server, nil
+	}
+	if sonic.Unmarshal(raw, &models) != nil || len(models) > domain.MaxFallbacks || slices.Contains(models, "") {
+		return nil, false, domain.Deny(http.StatusBadRequest,
+			"fallbacks must be a list of at most "+itoa(domain.MaxFallbacks)+" model names")
+	}
+	return models, false, nil
+}
+
+// rewriteBody makes the decoded body the upstream's: without `fallbacks` and `server_fallbacks`,
+// the gateway's own fields, and naming the fallback when one is serving. The client's bytes go on
+// untouched when none applies.
 func rewriteBody(r *http.Request, state *State) {
 	_, named := state.Body["fallbacks"]
-	if !named && state.Fallback == "" {
+	_, asked := state.Body["server_fallbacks"]
+	if !named && !asked && state.Fallback == "" {
 		return
 	}
 	delete(state.Body, "fallbacks")
+	delete(state.Body, "server_fallbacks")
 	if state.Fallback != "" {
 		state.Body["model"], _ = sonic.Marshal(state.Fallback)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -255,6 +256,23 @@ func TestATeamsSectionLandsAndReadsBack(t *testing.T) {
 
 // A model is one kind: a table mixing a vendor row with one of ours has no router to go to, on
 // either push, and nothing of it is written.
+// The paths a model lists and the operator's stand-ins ride the route row and are stored as pushed,
+// the stand-ins in their order.
+func TestARoutePushCarriesPathsAndFallbacks(t *testing.T) {
+	store := memory.New()
+	handler := adminFixture(t, store)
+	w := adminCall(t, handler, http.MethodPost, "/grove-admin/state", `{"routes": {"hash": "rh", "table": {"m1": [
+		{"engine_url": "https://box/e/md1", "healthy": true, "kind": "direct",
+		 "paths": ["/v1/chat/completions", "/v1/messages"], "fallbacks": ["m3", "m2"]}]}}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST state = %d: %s", w.Code, w.Body)
+	}
+	row := store.Routes["m1"][0]
+	if !slices.Equal(row.Paths, []string{"/v1/chat/completions", "/v1/messages"}) || !slices.Equal(row.Fallbacks, []string{"m3", "m2"}) {
+		t.Errorf("stored paths = %v, fallbacks = %v", row.Paths, row.Fallbacks)
+	}
+}
+
 func TestAMixedRouteTableIsRefused(t *testing.T) {
 	store := memory.New()
 	handler := adminFixture(t, store)

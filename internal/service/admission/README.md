@@ -65,11 +65,11 @@ covers its metric and window like any other and counts nothing, so `requests:1m:
 the blank row on that model alone. No row reaching the model = no gate from that list. No entry at all = uncapped. Checked in `modelaccess`, after the credit
 gates and the grant: a key with no balance or no grant does not use up a slot, and the limits
 are per model, so they cannot run before the body names one. A fallback picked below is admitted
-on the team's limits for its own model (`nextFallback`, `AdmitFallback`): one at its ceiling is
-passed over like one not granted, and the answer's tokens are debited from the model that gave
-it. The key's limits are counted once, when the request is admitted, not again per fallback.
+on the team's limits for its own model (`claimFallback`, `AdmitFallback`), after its route is
+picked: one with no route for the request's path counts nothing, one at its ceiling is passed over
+like one not granted, and the answer's tokens are debited from the model that gave it. The key's limits are counted once, when the request is admitted, not again per fallback.
 
-A model over its limit is not refused while the body names fallbacks: `modelaccess` holds the 429
+A model over its limit is not refused while the request has fallbacks, its own or the operator's: `modelaccess` holds the 429
 and `route` asks each fallback in turn, as it does for a model with nowhere to go. The refusal
 counted nothing, so the first fallback with room is admitted on its team's rows and the key's own;
 the request counts there, and not on the model first asked for. With every fallback over a limit

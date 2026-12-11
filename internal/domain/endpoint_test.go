@@ -234,6 +234,65 @@ func TestServesRoute(t *testing.T) {
 	}
 }
 
+// A row that lists its paths is judged by them and not by what the model gives: a gated path must
+// be listed, one nobody gates passes as before, and a vendor is still held to its dialect.
+func TestServesRouteByItsListedPaths(t *testing.T) {
+	chat := []string{"/v1/chat/completions"}
+	engine := Route{Kind: "direct", OutputModalities: []string{"text"}, Paths: chat}
+	pooling := Route{Kind: "direct", OutputModalities: []string{"text"}, Paths: []string{"/v1/embeddings"}}
+	vendor := Route{Kind: "provider", Dialect: DialectOpenAI, OutputModalities: []string{"embeddings"}, Paths: chat}
+
+	for _, c := range []struct {
+		name    string
+		route   Route
+		dialect string
+		path    string
+		want    bool
+		why     string
+	}{
+		{"engine", engine, DialectOpenAI, "/v1/chat/completions", true, "listed"},
+		{"engine", engine, DialectOpenAI, "/v1/chat/completions/", true, "a trailing slash is the same endpoint"},
+		{"engine", engine, DialectAnthropic, "/v1/messages", false, "gated and not listed, though the model gives text"},
+		{"engine", engine, DialectOpenAI, "/v1/embeddings", false, "gated and not listed"},
+		{"engine", engine, DialectOpenAI, "/v1/rerank", true, "nobody gates it"},
+		{"pooling", pooling, DialectOpenAI, "/v1/embeddings", true, "the list decides, not the outputs"},
+		{"pooling", pooling, DialectOpenAI, "/v1/chat/completions", false, "text alone no longer serves chat"},
+		{"vendor", vendor, DialectOpenAI, "/v1/chat/completions", true, "the list decides, not the outputs"},
+		{"vendor", vendor, DialectOpenAI, "/v1/embeddings", false, "its dialect's path, not listed"},
+		{"vendor", vendor, DialectAnthropic, "/v1/messages", false, "nothing translates"},
+		{"vendor", vendor, DialectOpenAI, "/v1/rerank", false, "still a closed set of paths"},
+	} {
+		if got := ServesRoute(c.route, c.dialect, c.path); got != c.want {
+			t.Errorf("ServesRoute(%s, %s, %q) = %v, want %v — %s", c.name, c.dialect, c.path, got, c.want, c.why)
+		}
+	}
+}
+
+// The model list of a dialect shows a row that speaks it on a path of that dialect's. A row that
+// lists nothing shows wherever it speaks, as it always has.
+func TestAnswersOn(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		route             Route
+		openai, anthropic bool
+	}{
+		{"engine, no paths", Route{Kind: "direct"}, true, true},
+		{"engine, chat", Route{Kind: "direct", Paths: []string{"/v1/chat/completions"}}, true, false},
+		{"engine, messages", Route{Kind: "direct", Paths: []string{"/v1/messages"}}, false, true},
+		{"engine, both", Route{Kind: "direct", Paths: []string{"/v1/chat/completions", "/v1/messages"}}, true, true},
+		{"engine, audio", Route{Kind: "direct", Paths: []string{"/v1/audio/transcriptions"}}, true, false},
+		{"vendor, no paths", Route{Kind: "provider", Dialect: DialectAnthropic}, false, true},
+		{"vendor, messages", Route{Kind: "provider", Dialect: DialectAnthropic, Paths: []string{"/v1/messages"}}, false, true},
+	} {
+		if got := c.route.AnswersOn(DialectOpenAI); got != c.openai {
+			t.Errorf("%s on openai = %v, want %v", c.name, got, c.openai)
+		}
+		if got := c.route.AnswersOn(DialectAnthropic); got != c.anthropic {
+			t.Errorf("%s on anthropic = %v, want %v", c.name, got, c.anthropic)
+		}
+	}
+}
+
 // A route pushed before the vendor split has no Kind, and must keep being read as one of ours.
 func TestABlankKindIsStillAnEngine(t *testing.T) {
 	if !ServesRoute(Route{OutputModalities: []string{"text"}}, DialectOpenAI, "/v1/rerank") {

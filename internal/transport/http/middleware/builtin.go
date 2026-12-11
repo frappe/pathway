@@ -318,7 +318,7 @@ func newBody(deps Deps) (Middleware, error) {
 			state.Body = decoded
 			state.Model = stringField(decoded, "model")
 			state.Session = stringField(decoded, "user")
-			if state.Fallbacks, err = fallbackModels(decoded); err != nil {
+			if state.Fallbacks, state.ServerFallbacks, err = fallbackModels(decoded); err != nil {
 				deny(w, r, err)
 				return
 			}
@@ -351,6 +351,11 @@ func newModelAccess(deps Deps) (Middleware, error) {
 			if err := deps.Admission.Authorize(state.Identity, state.Model); err != nil {
 				deny(w, r, err)
 				return
+			}
+			// ponytail: one more read of the table route reads. Take the list off the picked row
+			// and read here only when the limit refuses, if that read shows up.
+			if state.ServerFallbacks {
+				state.Fallbacks = deps.Routing.Fallbacks(r.Context(), state.Model)
 			}
 			if err := deps.Admission.Admit(r.Context(), state.Identity, state.Model); err != nil {
 				// ponytail: a key's own limit holds on every model, yet each fallback is still asked

@@ -39,10 +39,14 @@ type State struct {
 	// naming each file — for the payload log. Never the file itself. Nil on every other path.
 	Form map[string]string
 
-	// Fallbacks is the other models the caller named, in their order, still untried. Fallback is
-	// the one of them serving this request; blank while the model asked for is.
-	Fallbacks []string
-	Fallback  string
+	// Fallbacks is the other models the request may be served by, in their order, still untried:
+	// the ones the caller named, or the operator's when ServerFallbacks asked for them. Fallback is
+	// the one of them serving this request; blank while the model asked for is. FallbacksTried is
+	// how many were handed the request, held to domain.MaxFallbacks.
+	Fallbacks       []string
+	ServerFallbacks bool
+	Fallback        string
+	FallbacksTried  int
 	// OverLimit is the rate limit the model asked for is over, held while the caller's fallbacks
 	// are asked. While it is set nothing has been counted for the request, the key's own rows included.
 	OverLimit error

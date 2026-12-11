@@ -349,6 +349,45 @@ func TestAFallbackCountsOnItsOwnModel(t *testing.T) {
 	}
 }
 
+// A fallback passed over without a dial has used none of its limit: one that does not serve the
+// path is passed over every time the first model fails, and is still there when it does serve.
+func TestAFallbackPassedOverUsesNoneOfItsLimit(t *testing.T) {
+	f, backup := fallbackFixture(t, failing(http.StatusBadGateway))
+	limits, err := domain.ParseLimits("requests:1m:1:backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withKey(func(k *domain.KeyRecord) { k.Limits = limits })
+	f.store.Routes["backup"][0].Paths = []string{"/v1/embeddings"}
+
+	for range 2 {
+		if resp := f.post("/openai/v1/chat/completions", fallbackBody); resp.Code != http.StatusBadGateway || len(backup.bodies) != 0 {
+			t.Fatalf("status = %d, backup dials = %d; want the primary's 502", resp.Code, len(backup.bodies))
+		}
+	}
+	if counts := limitCounts(f); counts["team:backup"] != 0 {
+		t.Errorf("counters = %v, want nothing counted on backup", f.store.Limits)
+	}
+	f.store.Routes["backup"][0].Paths = nil
+	if resp := f.post("/openai/v1/chat/completions", fallbackBody); resp.Code != http.StatusOK || len(backup.bodies) != 1 {
+		t.Errorf("status = %d, backup dials = %d; want backup's answer on its one request", resp.Code, len(backup.bodies))
+	}
+}
+
+// A fallback at its limit gives back the slot it was picked on.
+func TestAFallbackAtItsLimitHoldsNoSlot(t *testing.T) {
+	f, backup := overLimitFixture(t, "requests:1m:1:backup", "")
+	f.store.Routes["qwen3-4b"][0].Healthy = false
+	for i, want := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		if resp := f.post("/openai/v1/chat/completions", fallbackBody); resp.Code != want {
+			t.Fatalf("request %d = %d, want %d: %s", i, resp.Code, want, resp.Body)
+		}
+	}
+	if held := len(f.store.InFlight[backup.url]); len(backup.bodies) != 1 || held != 0 {
+		t.Errorf("backup dials = %d, slots held = %d; want 1 and 0", len(backup.bodies), held)
+	}
+}
+
 // limitCounts is every limit counter's count under "<kind>:<model>", a key's under "key:".
 func limitCounts(f *fixture) map[string]int64 {
 	counts := map[string]int64{}
@@ -410,6 +449,21 @@ func TestAModelOverItsLimitMovesToAFallback(t *testing.T) {
 	if resp.Code != http.StatusTooManyRequests || message != refused || resp.Header().Get("Retry-After") != "30" || len(backup.bodies) != 1 {
 		t.Errorf("both over = %d, %q, Retry-After %q, backup dials = %d; want the first model's 429 and no dial",
 			resp.Code, message, resp.Header().Get("Retry-After"), len(backup.bodies))
+	}
+}
+
+// A model over its limit hands the request to the operator's list too, when the body asks for it.
+func TestAModelOverItsLimitMovesToTheOperatorsList(t *testing.T) {
+	f, backup := overLimitFixture(t, "requests:1m:1:qwen3-4b", "")
+	f.store.Routes["qwen3-4b"][0].Fallbacks = []string{"backup"}
+
+	if resp := f.post("/openai/v1/chat/completions", serverFallbackBody); resp.Code != http.StatusOK || len(backup.bodies) != 0 {
+		t.Fatalf("first = %d, backup dials = %d; want the model asked for", resp.Code, len(backup.bodies))
+	}
+	resp := f.post("/openai/v1/chat/completions", serverFallbackBody)
+	if resp.Code != http.StatusOK || resp.Header().Get("X-Grove-Fallback") != "backup" || len(backup.bodies) != 1 {
+		t.Errorf("over the limit = %d, X-Grove-Fallback %q, backup dials = %d; want the stand-in's answer",
+			resp.Code, resp.Header().Get("X-Grove-Fallback"), len(backup.bodies))
 	}
 }
 

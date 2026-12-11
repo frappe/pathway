@@ -8,8 +8,9 @@ import (
 	"github.com/bytedance/sonic"
 )
 
-// endpointOutputs is the output a model must give to answer on a path. Only the paths one kind of
-// model serves are here; any other is nobody's to refuse.
+// endpointOutputs is the paths a model must list to be asked on (Route.Paths), each with the output
+// that stood for it on a row pushed before the control plane listed paths. Only the paths one kind
+// of model serves are here; any other is nobody's to refuse.
 var endpointOutputs = map[string]string{
 	"/v1/chat/completions":     "text",
 	"/v1/messages":             "text",
@@ -18,15 +19,20 @@ var endpointOutputs = map[string]string{
 	"/v1/audio/translations":   "transcription",
 }
 
-// ServesRoute reports whether this route answers on this surface and path — what the model gives,
-// and for a vendor the pushed dialect too. A provider is a closed set where an engine is not:
-// anything but its dialect's own paths is a 404 from it, after a round trip we paid for — so it
-// is our 404 instead, and so is a path its model does not give.
+// ServesRoute reports whether this route answers on this surface and path: the path is one the
+// model lists, and for a vendor the pushed dialect owns it. A provider is a closed set where an
+// engine is not: anything but its dialect's own paths is a 404 from it, after a round trip we paid
+// for — so it is our 404 instead, and so is a path its model does not list.
 func ServesRoute(r Route, dialect, path string) bool {
-	if r.IsProvider() {
-		return PathDialect(path) == dialect && r.SpeaksDialect(dialect) && Serves(r.OutputModalities, path)
+	if r.IsProvider() && !(PathDialect(path) == dialect && r.SpeaksDialect(dialect)) {
+		return false
 	}
-	return Serves(r.OutputModalities, path)
+	if len(r.Paths) == 0 {
+		return Serves(r.OutputModalities, path)
+	}
+	path = strings.TrimRight(path, "/")
+	_, gated := endpointOutputs[path]
+	return !gated || slices.Contains(r.Paths, path)
 }
 
 // Serves reports whether a model giving `outputs` answers on this path. Pure, and deliberately
