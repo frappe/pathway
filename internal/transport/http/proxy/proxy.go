@@ -263,7 +263,7 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 			}
 			// Status stays 0, which is what marks the hop failed: the connection never got far
 			// enough to have one.
-			p.log.Warn("upstream hop failed", "rid", rid, "target", target, "err", err)
+			p.log.Error("upstream hop failed", "rid", rid, "target", target, "err", err)
 			// A dial or header wait that ran out is a timeout and says so; anything else is a
 			// connection that was refused or broken.
 			status, message, class := http.StatusBadGateway, "upstream unavailable", domain.ClassTransient
