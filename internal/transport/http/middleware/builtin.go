@@ -133,7 +133,7 @@ func newAccessLog(deps Deps) (Middleware, error) {
 			}()
 
 			if metaErr != nil {
-				deny(recorder, r, domain.Deny(http.StatusBadRequest, "X-Grove-Metadata: "+metaErr.Error()))
+				Deny(recorder, r, domain.Deny(http.StatusBadRequest, "X-Grove-Metadata: "+metaErr.Error()))
 				return
 			}
 			next.ServeHTTP(recorder, r)
@@ -202,7 +202,7 @@ func newAuth(deps Deps) (Middleware, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, err := deps.Admission.Identify(r.Context(), Credential(r))
 			if err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			From(r).Identity = identity
@@ -219,15 +219,15 @@ func newQuota(deps Deps) (Middleware, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity := From(r).Identity
 			if err := domain.GeographyDenial(identity.Key, deps.Geography); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			if err := domain.AddressDenial(identity.Key, ClientIP(r)); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			if err := domain.ExhaustedDenial(identity.Key); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -288,7 +288,7 @@ func newBody(deps Deps) (Middleware, error) {
 			// rather than re-encoding a form as JSON.
 			if boundary := multipartBoundary(r); boundary != "" {
 				if r.ContentLength > maxBytes {
-					deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
+					Deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
 					return
 				}
 				model, session, form, err := readMultipart(w, r, boundary, maxBytes, deps.Log.With("rid", state.RequestID))
@@ -316,14 +316,14 @@ func newBody(deps Deps) (Middleware, error) {
 			state.Raw = raw
 			var decoded transform.Body
 			if len(raw) > 0 && sonic.Unmarshal(raw, &decoded) != nil {
-				deny(w, r, domain.Deny(http.StatusBadRequest, "request body is not a JSON object"))
+				Deny(w, r, domain.Deny(http.StatusBadRequest, "request body is not a JSON object"))
 				return
 			}
 			state.Body = decoded
 			state.Model = stringField(decoded, "model")
 			state.Session = stringField(decoded, "user")
 			if state.Fallbacks, err = fallbackModels(decoded); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			applySessionHeader(r, state)
@@ -338,7 +338,7 @@ func newBody(deps Deps) (Middleware, error) {
 // the grant check's 403 for a model called "" would send the caller looking at their access.
 func serveNamed(next http.Handler, w http.ResponseWriter, r *http.Request, state *State) {
 	if state.Model == "" {
-		deny(w, r, domain.Deny(http.StatusBadRequest, "request names no model"))
+		Deny(w, r, domain.Deny(http.StatusBadRequest, "request names no model"))
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -353,7 +353,7 @@ func newModelAccess(deps Deps) (Middleware, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
 			if err := deps.Admission.Authorize(state.Identity, state.Model); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			if err := deps.Admission.Admit(r.Context(), state.Identity, state.Model); err != nil {
@@ -361,7 +361,7 @@ func newModelAccess(deps Deps) (Middleware, error) {
 				// and refused by it (MaxFallbacks store calls). Tell the two apart here if that costs.
 				var denial domain.Denial
 				if len(state.Fallbacks) == 0 || !errors.As(err, &denial) || denial.Status != http.StatusTooManyRequests {
-					deny(w, r, err)
+					Deny(w, r, err)
 					return
 				}
 				state.OverLimit = err
@@ -396,7 +396,7 @@ func newRoute(deps Deps) (Middleware, error) {
 				}
 			}
 			if err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			state.Decision = decision
@@ -488,7 +488,7 @@ func newTransform(deps Deps) (Middleware, error) {
 			}, state.Body)
 			if err != nil {
 				deps.Log.Error("request transform failed", "rid", state.RequestID, "path", r.URL.Path, "err", err)
-				deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
+				Deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
 				return
 			}
 			// Per attempt: a fallback to another vendor is not what the first one was sent.
@@ -499,7 +499,7 @@ func newTransform(deps Deps) (Middleware, error) {
 			if changed {
 				encoded, err := sonic.Marshal(state.Body)
 				if err != nil {
-					deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
+					Deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
 					return
 				}
 				restoreBody(r, encoded)
@@ -630,7 +630,8 @@ func failIngress(w http.ResponseWriter, r *http.Request, status int, reason stri
 	})
 }
 
-func deny(w http.ResponseWriter, r *http.Request, err error) {
+// Deny answers a refusal and leaves its status and reason on the access line.
+func Deny(w http.ResponseWriter, r *http.Request, err error) {
 	var denial domain.Denial
 	if errors.As(err, &denial) {
 		state := From(r)
@@ -669,15 +670,15 @@ func isUpgrade(r *http.Request) bool {
 func denyUnreadableBody(w http.ResponseWriter, r *http.Request, err error) {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
+		Deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
 		return
 	}
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		deny(w, r, domain.Deny(http.StatusRequestTimeout, "request body not received in time"))
+		Deny(w, r, domain.Deny(http.StatusRequestTimeout, "request body not received in time"))
 		return
 	}
-	deny(w, r, domain.Deny(http.StatusBadRequest, "could not read request body"))
+	Deny(w, r, domain.Deny(http.StatusBadRequest, "could not read request body"))
 }
 
 // applySessionHeader lets an explicit header beat the body's `user`, which is a best-effort hint.
