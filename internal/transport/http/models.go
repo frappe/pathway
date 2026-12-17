@@ -81,6 +81,10 @@ func (s *Server) identifyCaller(w http.ResponseWriter, r *http.Request) (admissi
 		respond.DenialFor(w, r, err)
 		return admission.Identity{}, false
 	}
+	if err := domain.AddressDenial(identity.Key, middleware.ClientIP(r)); err != nil {
+		respond.DenialFor(w, r, err)
+		return admission.Identity{}, false
+	}
 	return identity, true
 }
 

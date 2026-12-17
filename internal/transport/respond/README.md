@@ -10,7 +10,7 @@ Anthropic API names it (`authentication_error`, `rate_limit_error`, …), except
 |---|---|---|
 | 400 | the body is not a JSON object, names no `model`, or its `fallbacks` is not a list of at most 3 names | fix the request |
 | 401 | no key, unknown key, revoked key | fix the credential |
-| 403 | the key exists but may not use this model | ask for access |
+| 403 | the key exists but may not use this model, or is used from an address outside its team's `allowed_ips` (the message names the address) | ask for access |
 | 408 | the body did not arrive within 60s of the headers | resend on a working connection |
 | 413 | body over `max_body_bytes` | send less |
 | 402 | the key's cap is spent (the message is its team's `cap_message` when the control plane pushed one), or its team is limited | a higher cap; nothing to retry |

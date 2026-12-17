@@ -32,7 +32,7 @@ would stay missing until its section changed; only gateway-owned keys expire
 key:<sha256(secret)>       status  team  prefix  group (comma list)  allow  deny  limited  log_payloads
                            geography  budget  budget_window  spent:<YYYY-MM>  spent:total  limits
                            key_limits  cap_message
-team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message
+team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message  allowed_ips
 model_group:<Model Group>  models
 usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  total_tokens  cached_tokens
                            cache_write_tokens  cache_write_1h_tokens  audio_tokens  completion_audio_tokens
@@ -58,6 +58,10 @@ record are what a control plane from before teams wrote: `limited`, `log_payload
 still carries any. `budget_window` stays the key's: it names which of the key's own `spent:`
 fields its cap reads, and the accrual, the adjustment and the spend read all take it off the
 record that holds the counter.
+
+`allowed_ips` on the team is a comma list of CIDR ranges its keys may be used from, matched against
+the connection's own address, never a forwarding header; blank is anywhere. It lives on the team's
+record alone, and a push carrying a range that does not read is refused.
 
 `budget` / `spent:<YYYY-MM>` are the credit gate. `budget` is the key's cap, nano-USD, 0
 until Grove sets one; Grove keeps Σ caps within the team's tier limit. `spent:<YYYY-MM>` is this

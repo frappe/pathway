@@ -2,6 +2,8 @@ package domain
 
 import (
 	"errors"
+	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -49,6 +51,8 @@ type KeyRecord struct {
 	// the team, a trial's "upgrade to go on", off the team's record (Under); blank is the default.
 	// A limited team's keys keep the default whatever it says — that hold is not the cap's.
 	CapMessage string
+	// AllowedIPs is where the key may be used from, off the team's record (Under); none = anywhere.
+	AllowedIPs []netip.Prefix
 }
 
 // GroupRecord is what a Model Group grants everyone in it, stored under model_group:<name>. A group
@@ -61,19 +65,21 @@ type GroupRecord struct {
 // team suspended is one record, not one field on each of its keys. Verdicts, settings and the
 // limits its keys share — nothing here counts; the cap, its window and its spend stay on the key.
 type TeamRecord struct {
-	Limited     bool    // the team's balance is spent → 402 on every key it holds
-	LogPayloads bool    // its keys' prompts and outputs go to the payload log
-	Limits      []Limit // the team's rate limits, its tier's rows; none = uncapped
-	KeyLimits   []Limit // its per-key rows: counted under each of its keys on its own
-	CapMessage  string  // what the 402 says once one of its keys' caps is spent; blank = the default
+	Limited     bool           // the team's balance is spent → 402 on every key it holds
+	LogPayloads bool           // its keys' prompts and outputs go to the payload log
+	Limits      []Limit        // the team's rate limits, its tier's rows; none = uncapped
+	KeyLimits   []Limit        // its per-key rows: counted under each of its keys on its own
+	CapMessage  string         // what the 402 says once one of its keys' caps is spent; blank = the default
+	AllowedIPs  []netip.Prefix // where its keys may be used from; none = anywhere
 }
 
-// Under is the key's policy with its team's applied: the team's verdicts, flags, cap message and
-// limits stand in for the copies a key record carried before teams were pushed. Limits still on
-// the key record are kept: only a control plane from before team records writes them there. The
-// team's per-key rows are the key's own where it has none.
+// Under is the key's policy with its team's applied: the team's verdicts, flags, cap message,
+// allowed addresses and limits stand in for the copies a key record carried before teams were
+// pushed. Limits still on the key record are kept: only a control plane from before team records
+// writes them there. The team's per-key rows are the key's own where it has none.
 func (k KeyRecord) Under(team TeamRecord) KeyRecord {
 	k.Limited, k.LogPayloads, k.CapMessage = team.Limited, team.LogPayloads, team.CapMessage
+	k.AllowedIPs = team.AllowedIPs
 	if len(k.Limits) == 0 {
 		k.Limits = team.Limits
 	}
@@ -152,6 +158,41 @@ func GeographyDenial(key KeyRecord, geography string) error {
 		return nil
 	}
 	return Deny(403, "this key is restricted to geography "+key.Geography)
+}
+
+// AddressDenial refuses a key used from an address outside its team's allowed ones. An address that
+// does not read is in none of them: fail closed.
+func AddressDenial(key KeyRecord, address string) error {
+	if len(key.AllowedIPs) == 0 {
+		return nil
+	}
+	// An address this build cannot read is the zero Addr, which no prefix contains.
+	from, _ := netip.ParseAddr(address)
+	from = from.Unmap()
+	for _, allowed := range key.AllowedIPs {
+		if allowed.Contains(from) {
+			return nil
+		}
+	}
+	return Deny(403, "this key is not allowed from "+address)
+}
+
+// ParseAllowedIPs reads the comma list of CIDR ranges a push carries. An entry it cannot read is an
+// error, never a range quietly dropped: the last one dropped would open the key to everywhere.
+func ParseAllowedIPs(list string) ([]netip.Prefix, error) {
+	var allowed []netip.Prefix
+	for _, entry := range strings.Split(list, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			return nil, fmt.Errorf("allowed ip %q: want a CIDR range", entry)
+		}
+		allowed = append(allowed, prefix)
+	}
+	return allowed, nil
 }
 
 // ModelSet parses one of the comma-joined lists the control plane writes — models, or the group

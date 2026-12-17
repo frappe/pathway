@@ -91,7 +91,7 @@ func newAccessLog(deps Deps) (Middleware, error) {
 			// that cannot be reconciled against the bill.
 			defer func() {
 				attrs := []slog.Attr{
-					slog.String("remote", clientIP(r)),
+					slog.String("remote", ClientIP(r)),
 					slog.String("method", r.Method),
 					slog.String("path", r.URL.Path),
 					slog.Int("status", recorder.status),
@@ -211,14 +211,18 @@ func newAuth(deps Deps) (Middleware, error) {
 	}, nil
 }
 
-// quota honours the geography pin, the credit flag the control plane pushed, and the cap this
-// box counts against — all read off the key record, before the body is. The rate limits are per
-// model, so they wait for the body: modelaccess counts them.
+// quota honours the geography pin, the team's allowed addresses, the credit flag the control plane
+// pushed, and the cap this box counts against — all read off the key record, before the body is.
+// The rate limits are per model, so they wait for the body: modelaccess counts them.
 func newQuota(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity := From(r).Identity
 			if err := domain.GeographyDenial(identity.Key, deps.Geography); err != nil {
+				deny(w, r, err)
+				return
+			}
+			if err := domain.AddressDenial(identity.Key, ClientIP(r)); err != nil {
 				deny(w, r, err)
 				return
 			}
@@ -540,8 +544,8 @@ func newUpstreamAuth(deps Deps) (Middleware, error) {
 			// This is the edge, so a client-sent forwarding header is a claim, not a fact.
 			// Overwritten rather than appended: the appending form leaves the caller's entries in
 			// front of ours.
-			r.Header.Set("X-Forwarded-For", clientIP(r))
-			r.Header.Set("X-Real-IP", clientIP(r))
+			r.Header.Set("X-Forwarded-For", ClientIP(r))
+			r.Header.Set("X-Real-IP", ClientIP(r))
 			if state.Decision.Route.IsProvider() {
 				vendorAuth(r, state)
 			} else {

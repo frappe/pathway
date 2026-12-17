@@ -99,9 +99,11 @@ type adminTeam struct {
 	KeyLimits string `json:"key_limits"`
 	// CapMessage is what the 402 says once one of its keys' caps is spent; absent: the default text.
 	CapMessage string `json:"cap_message"`
+	// AllowedIPs is where its keys may be used from, a comma list of CIDR ranges; "" = anywhere.
+	AllowedIPs string `json:"allowed_ips"`
 }
 
-// upsert refuses a limit this binary cannot read, as adminKey.upsert does.
+// upsert refuses a limit or an address range this binary cannot read, as adminKey.upsert does.
 func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseLimits(t.Limits); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
@@ -109,9 +111,12 @@ func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseKeyLimits(t.KeyLimits); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
 	}
+	if _, err := domain.ParseAllowedIPs(t.AllowedIPs); err != nil {
+		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
+	}
 	return repository.TeamUpsert{
 		Team: t.Team, Limited: t.Limited, LogPayloads: t.LogPayloads, Limits: t.Limits,
-		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage,
+		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage, AllowedIPs: t.AllowedIPs,
 	}, nil
 }
 
