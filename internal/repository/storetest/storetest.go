@@ -38,6 +38,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"SpentIsEachKeysOwnCounter", spentIsEachKeysOwnCounter},
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
+		{"ATeamCarriesItsAllowedIPs", aTeamCarriesItsAllowedIPs},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
 		{"AnAccrualWithNoIDIsRefused", anAccrualWithNoIDIsRefused},
@@ -413,6 +414,25 @@ func anAccrualWithNoIDIsRefused(t *testing.T, store repository.Store) {
 	}
 	if drained, _ := store.Usage.Drain(ctx, "d1", nil); requests(drained, "d1") != 0 {
 		t.Fatalf("Drain = %v, want nothing landed", drained)
+	}
+}
+
+// A team's pushed address ranges read back beside its key, and a push without them clears them.
+func aTeamCarriesItsAllowedIPs(t *testing.T, store repository.Store) {
+	must(t, store.Keys.Upsert(ctx, heldBy("T-1")))
+	for _, c := range []struct {
+		list string
+		want int
+	}{{"203.0.113.0/24,198.51.100.7/32", 2}, {"", 0}} {
+		rec := repository.TeamUpsert{Team: "T-1", AllowedIPs: c.list}
+		_, err := store.State.Apply(ctx, repository.StatePush{Teams: map[string]repository.TeamBucket{
+			domain.BucketOf("T-1"): {Hash: "h", Records: []repository.TeamUpsert{rec}},
+		}})
+		must(t, err)
+		holder, _, err := store.Keys.Resolve(ctx, "k1")
+		if err != nil || holder.Team == nil || len(holder.Team.AllowedIPs) != c.want {
+			t.Fatalf("pushed %q: team = %+v, %v; want %d ranges", c.list, holder.Team, err, c.want)
+		}
 	}
 }
 

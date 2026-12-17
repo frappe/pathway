@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +108,44 @@ func TestListingModelsWithoutAKeyIsRefused(t *testing.T) {
 	f.handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401; body = %s", w.Code, w.Body)
+	}
+}
+
+// What the gateway refuses on its own endpoints leaves its reason on the access line, as a refused
+// inference request does.
+func TestARefusalOffTheChainLogsItsReason(t *testing.T) {
+	elsewhere, err := domain.ParseAllowedIPs("203.0.113.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, key string
+		allowed   []netip.Prefix
+		status    float64
+		reason    string
+	}{
+		{"/openai/v1/models", secret, elsewhere, 403, "this key is not allowed from 192.0.2.1"},
+		{"/v1/key/balance", "sk-unknown", nil, 401, "unknown api key"},
+		{"/openai/v1/messages", secret, nil, 404, "no such path under /openai; Anthropic clients use /anthropic/v1/messages"},
+	} {
+		t.Run(c.path, func(t *testing.T) {
+			f := newFixture(t, jsonEngine(`{}`))
+			f.store.Teams["test-team"] = domain.TeamRecord{AllowedIPs: c.allowed}
+			access := accessFixture(t, f)
+
+			r := httptest.NewRequest(http.MethodGet, c.path, nil)
+			r.Header.Set("Authorization", "Bearer "+c.key)
+			w := httptest.NewRecorder()
+			f.handler.ServeHTTP(w, r)
+
+			lines := accessLines(t, access)
+			if len(lines) != 1 || lines[0]["status"] != c.status || lines[0]["reason"] != c.reason {
+				t.Errorf("lines = %v, want one %v saying %q", lines, c.status, c.reason)
+			}
+			if !strings.Contains(w.Body.String(), c.reason) {
+				t.Errorf("body = %s, want it to say %q", w.Body, c.reason)
+			}
+		})
 	}
 }
 

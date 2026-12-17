@@ -54,7 +54,7 @@ func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request, dialect
 	}
 	models, err := s.catalog.ForIdentity(r.Context(), identity, dialect)
 	if err != nil {
-		respond.DenialFor(w, r, err)
+		middleware.Deny(w, r, err)
 		return nil, false
 	}
 	return models, true
@@ -65,7 +65,7 @@ func (s *Server) modelsForCaller(w http.ResponseWriter, r *http.Request, dialect
 func (s *Server) identifyCaller(w http.ResponseWriter, r *http.Request) (admission.Identity, bool) {
 	identity, err := s.admission.Identify(r.Context(), middleware.Credential(r))
 	if err != nil {
-		respond.DenialFor(w, r, err)
+		middleware.Deny(w, r, err)
 		return admission.Identity{}, false
 	}
 	// Attribute the access line: auth happens here rather than in the chain, so the accesslog
@@ -74,11 +74,15 @@ func (s *Server) identifyCaller(w http.ResponseWriter, r *http.Request) (admissi
 	// Revoked/inactive is refused. Over budget is not: what a key may see and what it has left
 	// are separate questions, so only inference is blocked.
 	if identity.Key.Status != "active" {
-		respond.ErrorFor(w, r, http.StatusUnauthorized, "unknown or revoked api key")
+		middleware.Deny(w, r, domain.Deny(http.StatusUnauthorized, "unknown or revoked api key"))
 		return admission.Identity{}, false
 	}
 	if err := domain.GeographyDenial(identity.Key, s.deps.Geography); err != nil {
-		respond.DenialFor(w, r, err)
+		middleware.Deny(w, r, err)
+		return admission.Identity{}, false
+	}
+	if err := domain.AddressDenial(identity.Key, middleware.ClientIP(r)); err != nil {
+		middleware.Deny(w, r, err)
 		return admission.Identity{}, false
 	}
 	return identity, true

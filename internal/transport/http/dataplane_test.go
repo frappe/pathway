@@ -522,6 +522,49 @@ func TestAGeographyPinIsHonoured(t *testing.T) {
 	}
 }
 
+// A team's allowed addresses gate inference and the gateway's own answers alike, ahead of the cap,
+// on the peer's address: a forwarding header moves nothing.
+func TestATeamsAllowedIPsAreHonoured(t *testing.T) {
+	for _, c := range []struct {
+		name, allowed string
+		want          int
+	}{
+		{"no list", "", http.StatusOK},
+		{"inside", "192.0.2.0/24", http.StatusOK}, // httptest's peer is 192.0.2.1
+		{"outside", "203.0.113.0/24", http.StatusForbidden},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, jsonEngine(`{}`))
+			allowed, err := domain.ParseAllowedIPs(c.allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.store.Teams["test-team"] = domain.TeamRecord{AllowedIPs: allowed}
+			if c.want == http.StatusForbidden {
+				f.withKey(func(k *domain.KeyRecord) { k.Budget = 0 })
+			}
+
+			w := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b"}`, "X-Forwarded-For", "203.0.113.7")
+			if w.Code != c.want {
+				t.Fatalf("inference status = %d, want %d (%s)", w.Code, c.want, w.Body)
+			}
+			if c.want == http.StatusForbidden && !strings.Contains(w.Body.String(), "not allowed from 192.0.2.1") {
+				t.Errorf("refusal does not name the address: %s", w.Body)
+			}
+
+			for _, path := range []string{"/openai/v1/models", "/v1/key/balance"} {
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Header.Set("Authorization", "Bearer "+secret)
+				answer := httptest.NewRecorder()
+				f.handler.ServeHTTP(answer, r)
+				if answer.Code != c.want {
+					t.Errorf("%s status = %d, want %d (%s)", path, answer.Code, c.want, answer.Body)
+				}
+			}
+		})
+	}
+}
+
 // The body cap: beyond it the caller gets a 413 rather than the process growing to hold whatever
 // was sent.
 func TestAnOversizedBodyIsRefused(t *testing.T) {
