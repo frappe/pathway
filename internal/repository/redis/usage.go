@@ -38,10 +38,14 @@ type usage struct{ rdb *redis.Client }
 // replays a line whose first write did land, and may do so days later.
 // ponytail: one marker per request for a week. Shorten the TTL if the store's memory matters.
 //
-// KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged);
+// A pooled key's cost also lands in its team's slice, on a team the store holds, even when the key
+// itself is gone by now: a revoke must not free what its open requests spend.
+//
+// KEYS[1] accrued:<request id>, KEYS[2] usage:<bucket>, KEYS[3] key:<meter id> (absent = not charged),
+// KEYS[4] team:<pool> (absent = not pooled);
 // ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
 // spent:total instead), ARGV[4] "<drain id>:<bucket>" for a bucket this request sets aside,
-// ARGV[5..] field, value, ...
+// ARGV[5] the pool's slice field, ARGV[6..] field, value, ...
 var accrueScript = onceScript(7*24*time.Hour, `
 local usage, key = KEYS[2], KEYS[3]
 local team = key and redis.call('HGET', key, 'team')
@@ -58,8 +62,11 @@ if team then
     redis.call('HSET', usage, 'team', team)
   end
 end
-for i = 5, #ARGV, 2 do
+for i = 6, #ARGV, 2 do
   redis.call('HINCRBY', usage, ARGV[i], ARGV[i + 1])
+end
+if KEYS[4] and redis.call('EXISTS', KEYS[4]) == 1 then
+  redis.call('HINCRBY', KEYS[4], ARGV[5], ARGV[1])
 end
 if key == nil or redis.call('EXISTS', key) == 0 then
   return 1
@@ -82,7 +89,7 @@ return 1`)
 // drain id is this request's own: a bucket it sets aside shares none with a pull.
 func accrueArgs(a repository.Accrual, bucket string, now time.Time) []any {
 	aside := repository.NewDrainID(now) + ":" + bucket
-	args := []any{a.Cost, a.Budget, spentFieldFor(domain.WindowMonth, now), aside}
+	args := []any{a.Cost, a.Budget, spentFieldFor(domain.WindowMonth, now), aside, sliceField(now)}
 	for field, n := range a.Fields {
 		args = append(args, field, strconv.FormatInt(n, 10))
 	}
@@ -106,6 +113,9 @@ func (u usage) Replay(ctx context.Context, a repository.Accrual) (bool, error) {
 	keys := []string{"usage:" + bucket}
 	if a.Key != "" {
 		keys = append(keys, "key:"+a.Key)
+		if a.Pool != "" {
+			keys = append(keys, "team:"+a.Pool)
+		}
 	}
 	return landOnce(ctx, u.rdb, accrueScript, "accrued:"+a.ID, keys, accrueArgs(a, bucket, now)...)
 }

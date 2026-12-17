@@ -45,6 +45,8 @@ type adminKey struct {
 	// CapMessage is what the 402 says once the key's cap is spent, as a control plane from before
 	// team records pushed it on each key; the team record's holds once there is one.
 	CapMessage string `json:"cap_message"`
+	// Pooled gates the key on its team's allowance (adminTeam.Budget) per slice of the month, not on Budget.
+	Pooled bool `json:"pooled"`
 }
 
 // upsert refuses a limit this binary cannot read, the way decodeBody refuses a field it does not
@@ -63,7 +65,7 @@ func (k adminKey) upsert() (repository.KeyUpsert, error) {
 		MeterID: k.KeyHash, Prefix: k.Prefix, Team: k.Team, Status: k.Status, Groups: k.Group,
 		Allow: k.Allow, Deny: k.Deny, Limited: k.Limited, LogPayloads: k.LogPayloads,
 		Geography: k.Geography, Budget: k.Budget, BudgetWindow: k.BudgetWindow, Limits: k.Limits,
-		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage,
+		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage, Pooled: k.Pooled,
 	}, nil
 }
 
@@ -99,6 +101,8 @@ type adminTeam struct {
 	KeyLimits string `json:"key_limits"`
 	// CapMessage is what the 402 says once one of its keys' caps is spent; absent: the default text.
 	CapMessage string `json:"cap_message"`
+	// Budget is the allowance the team's pooled keys share for the month, nano-USD. Absent: 0, none.
+	Budget int64 `json:"budget"`
 }
 
 // upsert refuses a limit this binary cannot read, as adminKey.upsert does.
@@ -111,7 +115,7 @@ func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	}
 	return repository.TeamUpsert{
 		Team: t.Team, Limited: t.Limited, LogPayloads: t.LogPayloads, Limits: t.Limits,
-		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage,
+		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage, Budget: t.Budget,
 	}, nil
 }
 

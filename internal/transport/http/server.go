@@ -149,6 +149,7 @@ func (s *Server) DataHandler(chain []string) (http.Handler, error) {
 	// Root holds only the gateway's own answers: the holder's credit as this store counts it, and
 	// the banner. A vendor path at root is sent to its base.
 	mux.Handle("GET /v1/key/balance", drain(http.HandlerFunc(s.handleKeyBalance)))
+	mux.Handle("GET /v1/team/balance", drain(http.HandlerFunc(s.handleTeamBalance)))
 	mux.Handle("/v1/", http.HandlerFunc(rootRefusal))
 	mux.Handle("GET /{$}", drain(http.HandlerFunc(root)))
 	// The whole surface behind recover+accesslog, so the routes the mux answers itself — the model

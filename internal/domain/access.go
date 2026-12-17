@@ -49,6 +49,11 @@ type KeyRecord struct {
 	// the team, a trial's "upgrade to go on", off the team's record (Under); blank is the default.
 	// A limited team's keys keep the default whatever it says — that hold is not the cap's.
 	CapMessage string
+	// Pooled keys are gated on their team's allowance, a quarter of it per slice of the month (Under).
+	Pooled      bool
+	SliceBudget int64
+	SliceSpent  int64
+	SliceEnds   time.Time
 }
 
 // GroupRecord is what a Model Group grants everyone in it, stored under model_group:<name>. A group
@@ -58,21 +63,25 @@ type GroupRecord struct {
 }
 
 // TeamRecord is team:<Grove Team id>: what is the team's and holds for every key it owns, so a
-// team suspended is one record, not one field on each of its keys. Verdicts, settings and the
-// limits its keys share — nothing here counts; the cap, its window and its spend stay on the key.
+// team suspended is one record, not one field on each of its keys. Verdicts, settings, the limits
+// its keys share and the pool its pooled keys draw on; any other key's cap and spend stay on the key.
 type TeamRecord struct {
 	Limited     bool    // the team's balance is spent → 402 on every key it holds
 	LogPayloads bool    // its keys' prompts and outputs go to the payload log
 	Limits      []Limit // the team's rate limits, its tier's rows; none = uncapped
 	KeyLimits   []Limit // its per-key rows: counted under each of its keys on its own
 	CapMessage  string  // what the 402 says once one of its keys' caps is spent; blank = the default
+	Budget      int64   // the allowance its pooled keys share for the month, nano-USD
+	// Slices is what its pooled keys spent in each slice of this month (SliceOf).
+	Slices [4]int64
 }
 
 // Under is the key's policy with its team's applied: the team's verdicts, flags, cap message and
 // limits stand in for the copies a key record carried before teams were pushed. Limits still on
 // the key record are kept: only a control plane from before team records writes them there. The
-// team's per-key rows are the key's own where it has none.
-func (k KeyRecord) Under(team TeamRecord) KeyRecord {
+// team's per-key rows are the key's own where it has none. A pooled key reads the team's pool:
+// Budget and Spent are the month's, the slice fields are now's.
+func (k KeyRecord) Under(team TeamRecord, now time.Time) KeyRecord {
 	k.Limited, k.LogPayloads, k.CapMessage = team.Limited, team.LogPayloads, team.CapMessage
 	if len(k.Limits) == 0 {
 		k.Limits = team.Limits
@@ -80,12 +89,34 @@ func (k KeyRecord) Under(team TeamRecord) KeyRecord {
 	if len(k.KeyLimits) == 0 {
 		k.KeyLimits = team.KeyLimits
 	}
+	if k.Pooled {
+		k.Budget, k.Spent = team.Budget, team.Slices[0]+team.Slices[1]+team.Slices[2]+team.Slices[3]
+		k.SliceBudget, k.SliceSpent, k.SliceEnds = team.Budget/4, team.Slices[SliceOf(now)-1], SliceEnds(now)
+	}
 	return k
 }
 
 // Exhausted reports whether the key has run out: the control plane's verdict on its team, or this
-// box's own view of the key's cap for the month.
-func (k KeyRecord) Exhausted() bool { return k.Limited || k.Spent >= k.Budget }
+// box's own view of the key's cap for the month. A pooled key is gated on its slice alone: the
+// month is never checked, so a slice that overshot takes nothing from a later one.
+func (k KeyRecord) Exhausted() bool {
+	if k.Pooled {
+		return k.Limited || k.SliceSpent >= k.SliceBudget
+	}
+	return k.Limited || k.Spent >= k.Budget
+}
+
+// SliceOf is the slice of the UTC month t falls in, 1 to 4: days 1-7, 8-14, 15-21, 22 to the end.
+func SliceOf(t time.Time) int { return min((t.UTC().Day()-1)/7, 3) + 1 }
+
+// SliceEnds is when t's slice ends: 00:00 UTC on the 8th, 15th or 22nd, or the 1st of the next month.
+func SliceEnds(t time.Time) time.Time {
+	t = t.UTC()
+	if n := SliceOf(t); n < 4 {
+		return time.Date(t.Year(), t.Month(), 7*n+1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+}
 
 // MonthOf names the month a spend counts in, "2006-01" in UTC: the field the store keeps a key's
 // Spent under, and what the control plane's monthly cap is for.
@@ -107,12 +138,16 @@ func DayOf(t time.Time) string { return t.UTC().Format("2006-01-02") }
 // ExhaustedDenial is the 402 for an exhausted key, nil otherwise. The cap spent answers the key's
 // CapMessage when the control plane pushed one; the control plane's verdict on the team keeps the
 // default text, which is also the cap's when no message was pushed — then a client cannot tell,
-// and need not, which side noticed first.
+// and need not, which side noticed first. A pooled key's slice spent names when the next one opens.
 func ExhaustedDenial(key KeyRecord) error {
 	if !key.Exhausted() {
 		return nil
 	}
-	if key.CapMessage != "" && !key.Limited {
+	switch {
+	case key.Limited:
+	case key.Pooled && key.SliceBudget > 0:
+		return Deny(402, "weekly plan limit reached, resets "+key.SliceEnds.Format("2 Jan 15:04 UTC"))
+	case !key.Pooled && key.CapMessage != "":
 		return Deny(402, key.CapMessage)
 	}
 	return Deny(402, "key credits exhausted")

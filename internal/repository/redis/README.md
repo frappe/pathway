@@ -6,7 +6,7 @@ are the interface — changing one means changing `agent_sync.py` and `usage_pul
 | Key | Type | Written by |
 |---|---|---|
 | `key:<sha256(secret)>` | hash | state push, `keys` section; `spent:<YYYY-MM>` by the gateway |
-| `team:<Grove Team>` | hash | state push, `teams` section |
+| `team:<Grove Team>` | hash | state push, `teams` section; `spent:<YYYY-MM>:w<1-4>` by the gateway |
 | `model_group:<Model Group>` | hash | state push, `groups` section |
 | `deploy:<model>` | JSON array of routes | state push, `routes` section |
 | `grove:state_hash` | hash | state push — per-section/bucket fingerprints of what this box holds |
@@ -31,8 +31,9 @@ would stay missing until its section changed; only gateway-owned keys expire
 ```
 key:<sha256(secret)>       status  team  prefix  group (comma list)  allow  deny  limited  log_payloads
                            geography  budget  budget_window  spent:<YYYY-MM>  spent:total  limits
-                           key_limits  cap_message
-team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message
+                           key_limits  cap_message  pooled
+team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message  budget
+                           spent:<YYYY-MM>:w1  spent:<YYYY-MM>:w2  spent:<YYYY-MM>:w3  spent:<YYYY-MM>:w4
 model_group:<Model Group>  models
 usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  total_tokens  cached_tokens
                            cache_write_tokens  cache_write_1h_tokens  audio_tokens  completion_audio_tokens
@@ -78,6 +79,18 @@ surface either way), at `quota` before the body is read, and
 team and refuses alike. A key pinned by `geography` lives on one store, so its gate is exact —
 every gateway on that store moves the one counter — and a team's keys elsewhere spend their own
 caps; `limited` from the pull is the backstop once the team as a whole is out.
+
+`pooled` moves a key's gate to its team. `budget` on the team record is the allowance the team's
+pooled keys share for a UTC month, nano-USD, and the month is cut in four slices: days 1-7, 8-14,
+15-21, and 22 to the end. `spent:<YYYY-MM>:w<n>` is this Redis's own counter for slice n. The
+accrue script adds a pooled key's cost to the current slice's field, beside the key's own
+`spent:<YYYY-MM>`: only on a team this store holds, and also when the key was deleted while the
+request ran, so a revoke does not free what its open requests spend. A push never moves a slice
+field, and `spend-adjust` moves the key's own counter only. A pooled key is refused at 402
+`weekly plan limit reached, resets <when the slice ends>` once the current slice's field reaches
+`budget / 4`. The month is not checked, and what a slice did not use is not carried. The key's own
+`budget` is not read. A pooled key whose team has no `budget`, or no record on this store, gets
+the default 402.
 
 `deploy:<model>` is a JSON array, replaced whole:
 

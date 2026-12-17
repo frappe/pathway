@@ -38,6 +38,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"SpentIsEachKeysOwnCounter", spentIsEachKeysOwnCounter},
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
+		{"PooledKeysShareTheirTeamsSlices", pooledKeysShareTheirTeamsSlices},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
 		{"AnAccrualWithNoIDIsRefused", anAccrualWithNoIDIsRefused},
@@ -427,5 +428,67 @@ func aKeyCarriesItsCapMessage(t *testing.T, store repository.Store) {
 	must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{rec}))
 	if holder, _, err := store.Keys.Resolve(ctx, "k1"); err != nil || holder.Key.CapMessage != "" {
 		t.Fatalf("cleared = %+v, %v; want blank", holder.Key, err)
+	}
+}
+
+// A pooled key's cost lands in its team's slice beside the key's own counter: one pool for the
+// team's keys, kept by a push of the team, landed once, landed for a key deleted before its
+// accrual, and never written to a team the store does not hold.
+func pooledKeysShareTheirTeamsSlices(t *testing.T, store repository.Store) {
+	pushTeam := func(budget int64) {
+		teams := map[string]repository.TeamBucket{domain.BucketOf("T-1"): {Hash: strconv.FormatInt(budget, 10), Records: []repository.TeamUpsert{{Team: "T-1", Budget: budget}}}}
+		_, err := store.State.Apply(ctx, repository.StatePush{Teams: teams})
+		must(t, err)
+	}
+	spend := func(id, key, prefix, pool string, cost int64) {
+		a := accrual(id)
+		a.Key, a.Prefix, a.Pool, a.Cost = key, prefix, pool, cost
+		must(t, store.Usage.Accrue(ctx, a))
+	}
+	// team is the record a key resolves under, and what its slices add up to.
+	team := func(key string) (*domain.TeamRecord, int64) {
+		holder, _, err := store.Keys.Resolve(ctx, key)
+		must(t, err)
+		if holder.Team == nil {
+			return nil, 0
+		}
+		return holder.Team, holder.Team.Slices[0] + holder.Team.Slices[1] + holder.Team.Slices[2] + holder.Team.Slices[3]
+	}
+
+	pushTeam(2000)
+	must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{
+		{MeterID: "k1", Prefix: "abc", Team: "T-1", Status: "active", Pooled: true},
+		{MeterID: "k2", Prefix: "def", Team: "T-1", Status: "active", Pooled: true},
+		{MeterID: "k3", Prefix: "ghi", Team: "T-2", Status: "active", Pooled: true},
+	}))
+	spend("r1", "k1", "abc", "T-1", 100)
+	spend("r2", "k2", "def", "T-1", 50)
+	if rec, pool := team("k2"); rec == nil || rec.Budget != 2000 || pool != 150 {
+		t.Fatalf("team = %+v, pool %d; want the allowance 2000 and 150 from both keys", rec, pool)
+	}
+	if holder, _, _ := store.Keys.Resolve(ctx, "k2"); !holder.Key.Pooled {
+		t.Fatalf("key = %+v, want pooled", holder.Key)
+	}
+	if spent, err := store.Keys.Spent(ctx, []string{"k1", "k2"}); err != nil || spent["k1"] != 100 || spent["k2"] != 50 {
+		t.Fatalf("Spent = %v, %v; want each key's own 100 and 50", spent, err)
+	}
+
+	pushTeam(4000)
+	if rec, pool := team("k2"); rec == nil || rec.Budget != 4000 || pool != 150 {
+		t.Fatalf("after a push: team = %+v, pool %d; want the allowance 4000 and the 150 kept", rec, pool)
+	}
+
+	if _, err := store.Keys.Delete(ctx, []string{"k1"}); err != nil {
+		t.Fatal(err)
+	}
+	spend("r3", "k1", "abc", "T-1", 25)
+	spend("r3", "k1", "abc", "T-1", 25)
+	if _, pool := team("k2"); pool != 175 {
+		t.Fatalf("pool = %d, want 175: a deleted key's request landed, once", pool)
+	}
+
+	spend("r4", "k3", "ghi", "T-2", 10)
+	if rec, _ := team("k3"); rec != nil {
+		t.Fatalf("team = %+v, want no record made for a team never pushed", rec)
 	}
 }
