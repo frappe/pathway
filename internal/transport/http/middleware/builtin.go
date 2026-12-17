@@ -683,8 +683,11 @@ func applySessionHeader(r *http.Request, state *State) {
 	}
 }
 
+// restoreBody puts raw back as the request's body. GetBody lets the transport send it again when an
+// upstream closed the connection without taking the request (an HTTP/2 GOAWAY).
 func restoreBody(r *http.Request, raw []byte) {
-	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+	r.Body, _ = r.GetBody()
 	r.ContentLength = int64(len(raw))
 	// A stale Content-Length header would contradict the body a transform just resized.
 	r.Header.Set("Content-Length", itoa(len(raw)))
