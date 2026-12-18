@@ -33,6 +33,7 @@ type Dynamic struct {
 
 	MaxBodyBytes        int64  `json:"max_body_bytes"`
 	UpstreamReadTimeout string `json:"upstream_read_timeout"`
+	RealtimeMaxDuration string `json:"realtime_max_duration"`
 	UpstreamTLSVerify   *bool  `json:"upstream_tls_verify"`
 	// UpstreamKeepaliveTimeout is how long an unused upstream connection is kept before it is
 	// closed; the next request to that host then pays a dial and a TLS handshake.
@@ -89,6 +90,7 @@ type Resolved struct {
 	CapacityWait        time.Duration
 	MaxBodyBytes        int64
 	UpstreamReadTimeout time.Duration
+	RealtimeMaxDuration time.Duration
 	UpstreamTLSVerify   bool
 
 	UpstreamKeepaliveTimeout time.Duration
@@ -116,6 +118,7 @@ func Defaults() Resolved {
 		SyntheticSessionTTL: 0,
 		MaxBodyBytes:        32 << 20,
 		UpstreamReadTimeout: 600 * time.Second,
+		RealtimeMaxDuration: 4 * time.Hour,
 		UpstreamTLSVerify:   false,
 		DrainTimeout:        630 * time.Second,
 
@@ -154,6 +157,7 @@ func (d Dynamic) Resolve(base Resolved) (Resolved, error) {
 		{"synthetic_session_ttl", d.SyntheticSessionTTL, &out.SyntheticSessionTTL},
 		{"capacity_wait", d.CapacityWait, &out.CapacityWait},
 		{"upstream_read_timeout", d.UpstreamReadTimeout, &out.UpstreamReadTimeout},
+		{"realtime_max_duration", d.RealtimeMaxDuration, &out.RealtimeMaxDuration},
 		{"upstream_keepalive_timeout", d.UpstreamKeepaliveTimeout, &out.UpstreamKeepaliveTimeout},
 		{"drain_timeout", d.DrainTimeout, &out.DrainTimeout},
 		{"lame_duck", d.LameDuck, &out.LameDuck},

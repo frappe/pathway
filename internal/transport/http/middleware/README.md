@@ -69,13 +69,20 @@ and `/v1/realtime` is not a path any output claims, so any model may serve it. T
 
 - **Usage lands at disconnect, not at connect.** `meter` is deferred, and for a hijacked connection
   the handler does not return until the session ends, so an open session is unbilled for as long as
-  it stays open — and it is one `request_count` however long it ran. There are no token counts: once
-  the connection is hijacked the usage tee never sees a frame.
+  it stays open — at close it records one `request_count` and its connected wall-clock duration as
+  `audio_seconds` (rounded up, priced when the pushed `pricing.counters` table includes
+  `audio_seconds`). There are no token counts: once the connection is hijacked the usage tee never
+  sees a frame.
 - **The in-flight slot is held for the whole session.** The capacity gate was written for requests
   measured in seconds, so a long realtime session makes its engine look busier than it is.
+  `realtime_max_duration` defaults to `4h` (`0` disables it) to cap session length and force slot
+  release and metering on runaway sessions; open sessions are also closed during drain so their
+  deferred metering lands before exit.
 
 `ModifyResponse` deliberately skips the usage tee on a `101`: ReverseProxy needs that body to stay an
-`io.ReadWriteCloser` to write back to the engine, and wrapping it fails the handshake outright.
+`io.ReadWriteCloser` to write back to the engine, and wrapping it read-only fails the handshake
+outright. Each `101` body is tracked by the proxy (forwarding `CloseWrite` and closing on expiry or
+drain).
 
 ## The payload log
 

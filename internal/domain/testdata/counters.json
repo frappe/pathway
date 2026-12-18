@@ -37,6 +37,10 @@
   "divisor": 1
  },
  {
+  "name": "audio_seconds",
+  "divisor": 60
+ },
+ {
   "name": "prompt_tokens_above_272k",
   "divisor": 1000000,
   "base": "prompt_tokens",

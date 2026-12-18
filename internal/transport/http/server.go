@@ -103,6 +103,9 @@ func New(cfg config.Config, svc Services, log *slog.Logger) *Server {
 		isIngress:  cfg.IsIngress(),
 	}
 	server.deps.InFlight = &server.inFlight
+	if svc.Proxy != nil {
+		server.deps.RealtimeWG = svc.Proxy.RealtimeWG()
+	}
 	logged, err := middleware.Chain(server.deps, []string{"recover", "accesslog"})
 	if err != nil {
 		// Both names are literals registered in this module; failing here means the registry

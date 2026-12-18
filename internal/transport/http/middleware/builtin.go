@@ -427,11 +427,22 @@ func newMeter(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
+			upgraded := isUpgrade(r)
+			if upgraded && deps.RealtimeWG != nil {
+				deps.RealtimeWG.Add(1)
+			}
 			defer func() {
+				if upgraded && deps.RealtimeWG != nil {
+					defer deps.RealtimeWG.Done()
+				}
 				// The request's own context is cancelled the moment the client hangs up, which is
 				// exactly when this matters most. context.WithoutCancel keeps the store call alive.
 				ctx := withoutCancel(r.Context())
 				deps.Routing.Release(ctx, state.Decision.Route, state.Decision.RequestID)
+				var dur time.Duration
+				if !state.Outcome.UpgradedAt.IsZero() && strings.TrimRight(r.URL.Path, "/") == "/v1/realtime" {
+					dur = time.Since(state.Outcome.UpgradedAt)
+				}
 				deps.Metering.Record(ctx, metering.Report{
 					RequestID:      state.RequestID,
 					Prefix:         state.Identity.Prefix(),
@@ -446,6 +457,7 @@ func newMeter(deps Deps) (Middleware, error) {
 					UpstreamStatus: statusText(state.Outcome.Status),
 					Reason:         state.Outcome.Reason,
 					Cut:            state.Outcome.Cut,
+					Duration:       dur,
 				})
 			}()
 			next.ServeHTTP(w, r)

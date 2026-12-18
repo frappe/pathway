@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -59,7 +60,8 @@ type Outcome struct {
 	Class string
 	// Hop is when each event of the dial and the exchange happened, for the access line. Nil
 	// when the target could not even be parsed.
-	Hop *Hop
+	Hop        *Hop
+	UpgradedAt time.Time
 }
 
 // StatusClientClosed is what the access line shows for a client that left before it was answered.
@@ -78,8 +80,9 @@ type Options struct {
 	// ReadTimeout bounds the upstream's silence: the wait for its headers, and every wait for
 	// more of its body after them. Long: a model may think for minutes before its first token.
 	// A client that takes none of that body is given the same wait before the upstream is let go.
-	ReadTimeout time.Duration
-	DialTimeout time.Duration
+	ReadTimeout         time.Duration
+	RealtimeMaxDuration time.Duration
+	DialTimeout         time.Duration
 	// KeepaliveTimeout is how long an unused upstream connection stays in the pool.
 	KeepaliveTimeout time.Duration
 	// VerifyUpstream turns on certificate verification for engine and ingress hops. Per target here,
@@ -125,10 +128,20 @@ type Proxy struct {
 	mu         sync.RWMutex
 	opts       Options
 	transports map[string]http.RoundTripper
+
+	rtMu     sync.Mutex
+	rt       map[*deadlineRWC]struct{}
+	rtClosed bool
+	rtWG     sync.WaitGroup
 }
 
 func New(opts Options, log *slog.Logger) *Proxy {
-	return &Proxy{opts: opts.withDefaults(), log: log, transports: map[string]http.RoundTripper{}}
+	return &Proxy{
+		opts:       opts.withDefaults(),
+		log:        log,
+		transports: map[string]http.RoundTripper{},
+		rt:         map[*deadlineRWC]struct{}{},
+	}
 }
 
 // Reconfigure replaces the options and DROPS the transport pool. Verification and the header
@@ -225,6 +238,12 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 			// io.ReadWriteCloser to write back to the engine. The tee is read-only and would fail
 			// the handshake — and a hijacked stream has no usage frame to scrape anyway.
 			if resp.StatusCode == http.StatusSwitchingProtocols {
+				outcome.UpgradedAt = time.Now()
+				if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
+					resp.Body = p.trackRealtime(rwc, p.realtimeMaxDuration())
+				} else if p.realtimeMaxDuration() > 0 {
+					p.log.Warn("realtime upgrade body is not ReadWriteCloser; cap skipped", "rid", rid)
+				}
 				return nil
 			}
 			idle := newIdleBody(resp.Body, p.readTimeout(), cancel, events)
@@ -327,6 +346,87 @@ func (p *Proxy) readTimeout() time.Duration {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.opts.ReadTimeout
+}
+
+func (p *Proxy) realtimeMaxDuration() time.Duration {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.opts.RealtimeMaxDuration
+}
+
+func (p *Proxy) RealtimeWG() *sync.WaitGroup { return &p.rtWG }
+
+func (p *Proxy) trackRealtime(rwc io.ReadWriteCloser, d time.Duration) *deadlineRWC {
+	w := &deadlineRWC{ReadWriteCloser: rwc}
+	w.onClose = func() {
+		p.rtMu.Lock()
+		delete(p.rt, w)
+		p.rtMu.Unlock()
+	}
+	p.rtMu.Lock()
+	if p.rtClosed {
+		p.rtMu.Unlock()
+		_ = w.Close()
+		return w
+	}
+	p.rt[w] = struct{}{}
+	p.rtMu.Unlock()
+	if d > 0 {
+		w.mu.Lock()
+		if !w.closed {
+			w.timer = time.AfterFunc(d, func() { _ = w.Close() })
+		}
+		w.mu.Unlock()
+	}
+	return w
+}
+
+func (p *Proxy) CloseRealtime() {
+	p.rtMu.Lock()
+	p.rtClosed = true
+	active := make([]*deadlineRWC, 0, len(p.rt))
+	for w := range p.rt {
+		active = append(active, w)
+	}
+	p.rtMu.Unlock()
+	for _, w := range active {
+		_ = w.Close()
+	}
+	p.rtWG.Wait()
+}
+
+type deadlineRWC struct {
+	io.ReadWriteCloser
+	mu      sync.Mutex
+	timer   *time.Timer
+	onClose func()
+	closed  bool
+}
+
+func (w *deadlineRWC) CloseWrite() error {
+	if cw, ok := w.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
+func (w *deadlineRWC) Close() error {
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return nil
+	}
+	w.closed = true
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	onClose := w.onClose
+	w.mu.Unlock()
+	err := w.ReadWriteCloser.Close()
+	if onClose != nil {
+		onClose()
+	}
+	return err
 }
 
 func (p *Proxy) streamTimeline() bool {

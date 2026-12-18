@@ -43,7 +43,7 @@ func TestCost(t *testing.T) {
 		// Pooled first, 1,999,998 nano-Mtok would round to 1; per counter each is 0.
 		{"truncates per counter", map[string]int64{"cache_write_tokens": 999_999, "cache_write_1h_tokens": 999_999}, 0},
 		{"audio tokens", map[string]int64{"audio_tokens": 500_000}, 20_000_000_000},
-		{"audio seconds are display only", map[string]int64{"audio_seconds": 90}, 0},
+		{"unrated audio seconds is free", map[string]int64{"audio_seconds": 90}, 0},
 		{"per request", map[string]int64{"request_count": 1}, 1_000},
 		{"unrated counter is free", map[string]int64{"cached_tokens": 1_000_000}, 0},
 		{"display fields are not priced", map[string]int64{"total_tokens": 1_000_000}, 0},
@@ -62,10 +62,10 @@ func TestCost(t *testing.T) {
 	}
 }
 
-// The shipped table is today's twelve: every part names a root, every derived row a root base.
+// The shipped table is today's thirteen: every part names a root, every derived row a root base.
 func TestTheShippedCountersAreWellFormed(t *testing.T) {
 	table := counters(t)
-	if len(table) != 12 {
+	if len(table) != 13 {
 		t.Fatalf("%d counters", len(table))
 	}
 	for _, c := range table {

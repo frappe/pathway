@@ -13,6 +13,7 @@ import (
 	"github.com/frappe/pathway/internal/config"
 	"github.com/frappe/pathway/internal/domain"
 	"github.com/frappe/pathway/internal/repository/memory"
+	"github.com/frappe/pathway/internal/transport/http/proxy"
 )
 
 // A realtime session is a WebSocket upgrade: a GET with no body, so the model cannot come from
@@ -241,5 +242,158 @@ func TestARealtimeUpgradeWithNoUpstreamModelIsUntouched(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the engine was never reached")
+	}
+}
+
+func TestARealtimeSessionMetersAudioSecondsAndCost(t *testing.T) {
+	engine := echoEngine(t)
+	store := realtimeStore(t, engine.URL, "transcription")
+	route := store.Routes["nemotron-asr"][0]
+	route.Pricing = &domain.Pricing{
+		ID: "mp-asr",
+		Counters: domain.CounterTable{
+			{Name: "request_count", Divisor: 1},
+			{Name: "audio_seconds", Divisor: 60},
+		},
+		Rates: map[string]int64{"audio_seconds": 6_000_000},
+	}
+	store.Routes["nemotron-asr"] = []domain.Route{route}
+
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0))
+	t.Cleanup(front.Close)
+
+	resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		conn.Close()
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
+	}
+	time.Sleep(50 * time.Millisecond)
+	conn.Close()
+
+	var drained map[string]map[string]map[string]string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
+		if err != nil {
+			t.Fatalf("Drain: %v", err)
+		}
+		if len(snapshot["d"]) > 0 {
+			drained = snapshot["d"]
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	day := drained["abc123"][domain.DayOf(time.Now())]
+	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
+		t.Errorf("audio_seconds = %q, want >= 1", day["audio_seconds"])
+	}
+	if day["p:mp-asr:audio_seconds"] != day["audio_seconds"] {
+		t.Errorf("p:mp-asr:audio_seconds = %q, want %q", day["p:mp-asr:audio_seconds"], day["audio_seconds"])
+	}
+	if day["cost"] == "" || day["cost"] == "0" {
+		t.Errorf("cost = %q, want > 0 when audio_seconds is priced", day["cost"])
+	}
+}
+
+func TestARealtimeSessionIsClosedAtMaxDuration(t *testing.T) {
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
+			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = buf.Flush()
+		_, _ = buf.ReadByte()
+	}))
+	t.Cleanup(engine.Close)
+
+	store := realtimeStore(t, engine.URL, "transcription")
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
+		s.Proxy.Reconfigure(proxy.Options{RealtimeMaxDuration: 150 * time.Millisecond})
+	}))
+	t.Cleanup(front.Close)
+
+	started := time.Now()
+	resp, buf, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+	defer conn.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := buf.ReadByte()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected EOF/error when gateway closed the session")
+		}
+		if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
+			t.Fatalf("session closed too early: %v", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session stayed open past RealtimeMaxDuration")
+	}
+
+	var drained map[string]map[string]map[string]string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
+		if err != nil {
+			t.Fatalf("Drain: %v", err)
+		}
+		if len(snapshot["d"]) > 0 {
+			drained = snapshot["d"]
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	day := drained["abc123"][domain.DayOf(time.Now())]
+	if day["request_count"] != "1" {
+		t.Errorf("request_count = %q, want 1", day["request_count"])
+	}
+	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
+		t.Errorf("audio_seconds = %q, want >= 1", day["audio_seconds"])
+	}
+}
+
+func TestCloseRealtimeClosesAndMetersOpenSession(t *testing.T) {
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
+			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = buf.Flush()
+		_, _ = buf.ReadByte()
+	}))
+	t.Cleanup(engine.Close)
+
+	store := realtimeStore(t, engine.URL, "transcription")
+	var px *proxy.Proxy
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
+		px = s.Proxy
+	}))
+	t.Cleanup(front.Close)
+
+	resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+	defer conn.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
+	}
+
+	px.CloseRealtime()
+
+	snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	day := snapshot["d"]["abc123"][domain.DayOf(time.Now())]
+	if day["request_count"] != "1" || day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
+		t.Errorf("drained = %v, want request_count=1 and audio_seconds>=1", day)
 	}
 }

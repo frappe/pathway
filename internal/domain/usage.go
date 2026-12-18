@@ -30,7 +30,7 @@ type Usage struct {
 	// CompletionAudio = completion tokens that were audio, priced apart from text. ⊆ Completion,
 	// OpenAI shape only.
 	CompletionAudio int
-	// Seconds of audio processed — all a duration-shaped transcription reports. Display only.
+	// Seconds of audio processed — duration-shaped transcriptions and realtime sessions.
 	Seconds int
 }
 
@@ -131,8 +131,11 @@ func usageFrom(m map[string]json.RawMessage) (Usage, bool) {
 	}
 	// A transcription's usage is a duration, not tokens: {"type":"duration","seconds":N} as the
 	// usage object, or — on a verbose_json body, which carries no usage at all — a top-level float.
-	if seconds, ok := geti("seconds"); ok && string(m["type"]) == `"duration"` {
-		return Usage{Seconds: seconds}, true
+	if raw, ok := m["seconds"]; ok && string(m["type"]) == `"duration"` {
+		var seconds float64
+		if sonic.Unmarshal(raw, &seconds) == nil {
+			return Usage{Seconds: int(math.Ceil(seconds))}, true
+		}
 	}
 	p, pok := geti("prompt_tokens", "input_tokens")
 	c, cok := geti("completion_tokens", "output_tokens")
