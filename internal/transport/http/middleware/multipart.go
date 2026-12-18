@@ -203,9 +203,18 @@ type multipartModelRewriter struct {
 	boundary      string
 	upstreamModel string
 
-	mu     sync.Mutex
-	pr     *io.PipeReader
-	closed bool
+	mu        sync.Mutex
+	pr        *io.PipeReader
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (m *multipartModelRewriter) closeOrig() error {
+	m.closeOnce.Do(func() {
+		m.closeErr = m.orig.Close()
+	})
+	return m.closeErr
 }
 
 func (m *multipartModelRewriter) Read(p []byte) (int, error) {
@@ -232,11 +241,11 @@ func (m *multipartModelRewriter) Close() error {
 	if pr != nil {
 		_ = pr.Close()
 	}
-	return m.orig.Close()
+	return m.closeOrig()
 }
 
 func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
-	defer m.orig.Close()
+	defer m.closeOrig()
 	mr := multipart.NewReader(m.orig, m.boundary)
 	mw := multipart.NewWriter(pw)
 	if err := mw.SetBoundary(m.boundary); err != nil {
