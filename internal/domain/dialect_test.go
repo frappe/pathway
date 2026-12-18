@@ -11,6 +11,7 @@ func TestPathDialect(t *testing.T) {
 		"/v1/messages":         DialectAnthropic,
 		"/v1/messages/":        DialectAnthropic,
 		"/v1/embeddings":       DialectOpenAI,
+		"/v1/realtime":         DialectOpenAI,
 		"/":                    "",
 	} {
 		if got := PathDialect(path); got != want {

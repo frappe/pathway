@@ -397,3 +397,69 @@ func TestCloseRealtimeClosesAndMetersOpenSession(t *testing.T) {
 		t.Errorf("drained = %v, want request_count=1 and audio_seconds>=1", day)
 	}
 }
+
+func TestAProviderRealtimeRouteRewritesModelPreservesQueryAndMeters(t *testing.T) {
+	type seenReq struct {
+		model, intent, auth string
+	}
+	seen := make(chan seenReq, 1)
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- seenReq{
+			model:  r.URL.Query().Get("model"),
+			intent: r.URL.Query().Get("intent"),
+			auth:   r.Header.Get("Authorization"),
+		}
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
+			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = buf.Flush()
+		_, _ = buf.ReadByte()
+	}))
+	t.Cleanup(vendor.Close)
+
+	store := memory.New()
+	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
+		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
+	}
+	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe-live")}
+	store.Routes["morph/transcribe-live"] = []domain.Route{{
+		EngineURL:        vendor.URL,
+		Healthy:          true,
+		Kind:             "provider",
+		Vendor:           "morph",
+		Dialect:          domain.DialectOpenAI,
+		UpstreamModel:    "morph-transcribe-live",
+		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
+		InputModalities:  []string{"audio"},
+		OutputModalities: []string{"transcription"},
+		Pricing:          free,
+	}}
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0))
+	t.Cleanup(front.Close)
+
+	resp, _, conn := upgrade(t, front, "/openai/v1/realtime?intent=transcription&model=morph/transcribe-live")
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		conn.Close()
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
+	}
+	got := <-seen
+	if got.model != "morph-transcribe-live" || got.intent != "transcription" || got.auth != "Bearer morph-secret" {
+		conn.Close()
+		t.Fatalf("upstream saw %+v, want model=morph-transcribe-live intent=transcription auth=Bearer morph-secret", got)
+	}
+	conn.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
+		if err == nil && snapshot["d"]["abc123"][domain.DayOf(time.Now())]["audio_seconds"] != "" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("provider realtime session was not metered in audio_seconds")
+}

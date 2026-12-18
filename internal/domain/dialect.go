@@ -19,6 +19,7 @@ const (
 var vendorPaths = map[string]string{
 	"/v1/chat/completions": DialectOpenAI,
 	"/v1/embeddings":       DialectOpenAI,
+	"/v1/realtime":         DialectOpenAI,
 	"/v1/messages":         DialectAnthropic,
 }
 
