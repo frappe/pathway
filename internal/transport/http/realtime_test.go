@@ -245,20 +245,50 @@ func TestARealtimeUpgradeWithNoUpstreamModelIsUntouched(t *testing.T) {
 	}
 }
 
+func holdEngine(t *testing.T, onUpgrade func(*http.Request)) *httptest.Server {
+	t.Helper()
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if onUpgrade != nil {
+			onUpgrade(r)
+		}
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = buf.Flush()
+		_, _ = buf.ReadByte()
+	}))
+	t.Cleanup(engine.Close)
+	return engine
+}
+
+func waitDayUsage(t *testing.T, store *memory.Store) map[string]string {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
+		if err != nil {
+			t.Fatalf("Drain: %v", err)
+		}
+		if len(snapshot["d"]) > 0 {
+			return snapshot["d"]["abc123"][domain.DayOf(time.Now())]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for realtime usage")
+	return nil
+}
+
 func TestARealtimeSessionMetersAudioSecondsAndCost(t *testing.T) {
-	engine := echoEngine(t)
-	store := realtimeStore(t, engine.URL, "transcription")
+	store := realtimeStore(t, echoEngine(t).URL, "transcription")
 	route := store.Routes["nemotron-asr"][0]
 	route.Pricing = &domain.Pricing{
-		ID: "mp-asr",
-		Counters: domain.CounterTable{
-			{Name: "request_count", Divisor: 1},
-			{Name: "audio_seconds", Divisor: 60},
-		},
-		Rates: map[string]int64{"audio_seconds": 6_000_000},
+		ID:       "mp-asr",
+		Counters: domain.CounterTable{{Name: "request_count", Divisor: 1}, {Name: "audio_seconds", Divisor: 60}},
+		Rates:    map[string]int64{"audio_seconds": 6_000_000},
 	}
 	store.Routes["nemotron-asr"] = []domain.Route{route}
-
 	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0))
 	t.Cleanup(front.Close)
 
@@ -270,45 +300,14 @@ func TestARealtimeSessionMetersAudioSecondsAndCost(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	conn.Close()
 
-	var drained map[string]map[string]map[string]string
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
-		if err != nil {
-			t.Fatalf("Drain: %v", err)
-		}
-		if len(snapshot["d"]) > 0 {
-			drained = snapshot["d"]
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	day := drained["abc123"][domain.DayOf(time.Now())]
-	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
-		t.Errorf("audio_seconds = %q, want >= 1", day["audio_seconds"])
-	}
-	if day["p:mp-asr:audio_seconds"] != day["audio_seconds"] {
-		t.Errorf("p:mp-asr:audio_seconds = %q, want %q", day["p:mp-asr:audio_seconds"], day["audio_seconds"])
-	}
-	if day["cost"] == "" || day["cost"] == "0" {
-		t.Errorf("cost = %q, want > 0 when audio_seconds is priced", day["cost"])
+	day := waitDayUsage(t, store)
+	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" || day["p:mp-asr:audio_seconds"] != day["audio_seconds"] || day["cost"] == "" || day["cost"] == "0" {
+		t.Errorf("unexpected usage: %v", day)
 	}
 }
 
 func TestARealtimeSessionIsClosedAtMaxDuration(t *testing.T) {
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, buf, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
-			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-		_ = buf.Flush()
-		_, _ = buf.ReadByte()
-	}))
-	t.Cleanup(engine.Close)
-
-	store := realtimeStore(t, engine.URL, "transcription")
+	store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
 	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
 		s.Proxy.Reconfigure(proxy.Options{RealtimeMaxDuration: 150 * time.Millisecond})
 	}))
@@ -320,64 +319,27 @@ func TestARealtimeSessionIsClosedAtMaxDuration(t *testing.T) {
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
-
 	done := make(chan error, 1)
-	go func() {
-		_, err := buf.ReadByte()
-		done <- err
-	}()
+	go func() { _, err := buf.ReadByte(); done <- err }()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("expected EOF/error when gateway closed the session")
-		}
-		if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
-			t.Fatalf("session closed too early: %v", elapsed)
+		if err == nil || time.Since(started) < 100*time.Millisecond {
+			t.Fatalf("err=%v elapsed=%v", err, time.Since(started))
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("session stayed open past RealtimeMaxDuration")
 	}
 
-	var drained map[string]map[string]map[string]string
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
-		if err != nil {
-			t.Fatalf("Drain: %v", err)
-		}
-		if len(snapshot["d"]) > 0 {
-			drained = snapshot["d"]
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	day := drained["abc123"][domain.DayOf(time.Now())]
-	if day["request_count"] != "1" {
-		t.Errorf("request_count = %q, want 1", day["request_count"])
-	}
-	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
-		t.Errorf("audio_seconds = %q, want >= 1", day["audio_seconds"])
+	day := waitDayUsage(t, store)
+	if day["request_count"] != "1" || day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
+		t.Errorf("unexpected usage: %v", day)
 	}
 }
 
 func TestCloseRealtimeClosesAndMetersOpenSession(t *testing.T) {
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, buf, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
-			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-		_ = buf.Flush()
-		_, _ = buf.ReadByte()
-	}))
-	t.Cleanup(engine.Close)
-
-	store := realtimeStore(t, engine.URL, "transcription")
+	store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
 	var px *proxy.Proxy
-	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
-		px = s.Proxy
-	}))
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) { px = s.Proxy }))
 	t.Cleanup(front.Close)
 
 	resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
@@ -385,7 +347,6 @@ func TestCloseRealtimeClosesAndMetersOpenSession(t *testing.T) {
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
-
 	px.CloseRealtime()
 
 	snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
@@ -399,40 +360,17 @@ func TestCloseRealtimeClosesAndMetersOpenSession(t *testing.T) {
 }
 
 func TestAProviderRealtimeRouteRewritesModelPreservesQueryAndMeters(t *testing.T) {
-	type seenReq struct {
-		model, intent, auth string
-	}
+	type seenReq struct{ model, intent, auth string }
 	seen := make(chan seenReq, 1)
-	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen <- seenReq{
-			model:  r.URL.Query().Get("model"),
-			intent: r.URL.Query().Get("intent"),
-			auth:   r.Header.Get("Authorization"),
-		}
-		conn, buf, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
-			"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-		_ = buf.Flush()
-		_, _ = buf.ReadByte()
-	}))
-	t.Cleanup(vendor.Close)
+	vendor := holdEngine(t, func(r *http.Request) {
+		seen <- seenReq{r.URL.Query().Get("model"), r.URL.Query().Get("intent"), r.Header.Get("Authorization")}
+	})
 
-	store := memory.New()
-	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
-		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
-	}
+	store := realtimeStore(t, vendor.URL, "transcription")
 	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe-live")}
 	store.Routes["morph/transcribe-live"] = []domain.Route{{
-		EngineURL:        vendor.URL,
-		Healthy:          true,
-		Kind:             "provider",
-		Vendor:           "morph",
-		Dialect:          domain.DialectOpenAI,
-		UpstreamModel:    "morph-transcribe-live",
+		EngineURL: vendor.URL, Healthy: true, Kind: "provider", Vendor: "morph",
+		Dialect: domain.DialectOpenAI, UpstreamModel: "morph-transcribe-live",
 		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
 		InputModalities:  []string{"audio"},
 		OutputModalities: []string{"transcription"},
@@ -447,19 +385,11 @@ func TestAProviderRealtimeRouteRewritesModelPreservesQueryAndMeters(t *testing.T
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
 	got := <-seen
-	if got.model != "morph-transcribe-live" || got.intent != "transcription" || got.auth != "Bearer morph-secret" {
-		conn.Close()
-		t.Fatalf("upstream saw %+v, want model=morph-transcribe-live intent=transcription auth=Bearer morph-secret", got)
-	}
 	conn.Close()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		snapshot, err := store.Repositories().Usage.Drain(context.Background(), "d", nil)
-		if err == nil && snapshot["d"]["abc123"][domain.DayOf(time.Now())]["audio_seconds"] != "" {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	if got.model != "morph-transcribe-live" || got.intent != "transcription" || got.auth != "Bearer morph-secret" {
+		t.Fatalf("upstream saw %+v", got)
 	}
-	t.Fatal("provider realtime session was not metered in audio_seconds")
+	if day := waitDayUsage(t, store); day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
+		t.Fatalf("provider realtime session was not metered: %v", day)
+	}
 }
