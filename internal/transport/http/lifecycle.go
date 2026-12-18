@@ -46,6 +46,7 @@ type LifecycleOptions struct {
 	// re-reads the tunables, SIGTERM drains. Nothing here shares a signal with anything else,
 	// because a signal that means two things is the one somebody sends at 3am for the other reason.
 	OnReload func()
+	OnDrain  func()
 }
 
 // DrainWindows are the two clocks a shutdown runs on.
@@ -212,5 +213,8 @@ func (l *Lifecycle) drain(lameDuck time.Duration) {
 		}(server)
 	}
 	wg.Wait()
+	if l.opts.OnDrain != nil {
+		l.opts.OnDrain()
+	}
 	l.log.Info("drained")
 }

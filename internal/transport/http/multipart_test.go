@@ -315,3 +315,74 @@ func TestJSONBodiesAreUnaffectedByTheMultipartBranch(t *testing.T) {
 		t.Errorf("total_tokens = %d, want 120", got)
 	}
 }
+
+func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
+	var gotModels []string
+	var gotFile, gotAuth string
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for {
+			part, perr := mr.NextPart()
+			if perr == io.EOF {
+				break
+			}
+			if perr != nil {
+				http.Error(w, perr.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(part)
+			switch part.FormName() {
+			case "model":
+				gotModels = append(gotModels, string(data))
+			case "file":
+				gotFile = string(data)
+			}
+			part.Close()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"hello","usage":{"type":"duration","seconds":5.2}}`))
+	}))
+	t.Cleanup(vendor.Close)
+
+	store := memory.New()
+	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
+		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
+	}
+	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe")}
+	store.Routes["morph/transcribe"] = []domain.Route{{
+		EngineURL:        vendor.URL,
+		Healthy:          true,
+		Kind:             "provider",
+		Vendor:           "morph",
+		Dialect:          domain.DialectOpenAI,
+		UpstreamModel:    "morph-transcribe",
+		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
+		InputModalities:  []string{"audio"},
+		OutputModalities: []string{"transcription"},
+		Pricing:          free,
+	}}
+	handler := buildHandler(t, store, config.Config{}, 0)
+
+	// Include a duplicate `model` part after the file to confirm every model field is rewritten.
+	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload", "model", "unauthorized-model")
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+	}
+	if len(gotModels) != 2 || gotModels[0] != "morph-transcribe" || gotModels[1] != "morph-transcribe" || gotFile != "RIFFfake-wav-payload" || gotAuth != "Bearer morph-secret" {
+		t.Fatalf("upstream saw models=%v file=%q auth=%q", gotModels, gotFile, gotAuth)
+	}
+	if got := store.UsageOf("abc123")["audio_seconds"]; got != 6 {
+		t.Errorf("audio_seconds = %d, want 6 (ceil of 5.2)", got)
+	}
+}

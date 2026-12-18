@@ -90,6 +90,7 @@ func run() error {
 		UpgradeTimeout: live.Get().UpgradeTimeout,
 		PIDFile:        cfg.PIDFile,
 		OnReload:       rebuilt.reload,
+		OnDrain:        rebuilt.proxy.CloseRealtime,
 	}, log.Process)
 	if err != nil {
 		return err
@@ -193,10 +194,11 @@ func (b *built) reload() {
 func (b *built) applyScalars(next config.Resolved) {
 	b.level.Set(next.LogLevel)
 	b.proxy.Reconfigure(proxy.Options{
-		ReadTimeout:      next.UpstreamReadTimeout,
-		KeepaliveTimeout: next.UpstreamKeepaliveTimeout,
-		VerifyUpstream:   next.UpstreamTLSVerify,
-		StreamTimeline:   next.StreamTimeline,
+		ReadTimeout:         next.UpstreamReadTimeout,
+		RealtimeMaxDuration: next.RealtimeMaxDuration,
+		KeepaliveTimeout:    next.UpstreamKeepaliveTimeout,
+		VerifyUpstream:      next.UpstreamTLSVerify,
+		StreamTimeline:      next.StreamTimeline,
 	})
 }
 

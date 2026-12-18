@@ -5,6 +5,7 @@ package metering
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -37,7 +38,8 @@ type Report struct {
 	UpstreamStatus string
 	Reason         string
 	// Cut names who ended a response that did not finish; blank on one that did.
-	Cut string
+	Cut      string
+	Duration time.Duration
 }
 
 type Service struct {
@@ -124,6 +126,9 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 	// A first line with nothing to read (OpenAI's "usage":null chunks) is ignored.
 	u, ok := domain.ParseSplitUsage([]byte(rep.UsageStart), []byte(rep.Usage))
 	if !ok {
+		if rep.UpstreamStatus == "101" && rep.Duration > 0 {
+			bump("audio_seconds", max(1, int64(math.Ceil(rep.Duration.Seconds()))))
+		}
 		return fields, true
 	}
 	trusted = u.Cached+u.CacheWrite <= u.Prompt

@@ -82,10 +82,11 @@ derived row's parts are its base's parts at the same threshold.
 `audio_tokens` is the audio part of the prompt — `prompt_tokens_details.audio_tokens`
 on a chat, `input_token_details.audio_tokens` on a token-shaped transcription — capped at what the
 cache left. `completion_audio_tokens` is the audio part of the completion,
-`completion_tokens_details.audio_tokens`, capped at the completion. `audio_seconds` is a display
-field, not priced: a transcription's `{"type":"duration","seconds":N}` usage, or the top-level
-`duration` of a `verbose_json` body, which carries no usage at all. A duration-shaped
-transcription, a translation and a realtime session therefore bill `request_count` only. Cache buckets
+`completion_tokens_details.audio_tokens`, capped at the completion. `audio_seconds` is recorded for
+duration-shaped transcriptions (`{"type":"duration","seconds":N}` or top-level `duration` on
+`verbose_json`) and for hijacked realtime sessions (`101`, connected wall-clock seconds rounded up).
+It is priced whenever the pushed `pricing.counters` table includes an `audio_seconds` row (e.g.
+`divisor: 60` for per-minute rates), and stays display-only otherwise. Cache buckets
 that exceed the prompt cannot be credited: the whole prompt bills as plain, logged once per model.
 
 **Above a threshold.** A vendor may charge the whole request more once the prompt passes some size

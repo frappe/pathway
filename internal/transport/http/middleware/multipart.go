@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 )
 
 // The OpenAI endpoints that carry a file — audio/transcriptions, audio/translations, images/edits,
@@ -174,4 +175,107 @@ func readFormValue(part *multipart.Part) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(value)), nil
+}
+
+// rewriteMultipartModel wraps a multipart body so every `model` form field is replaced with
+// upstreamModel on read, streaming all other parts (including files) without buffering them.
+// The worker starts lazily on the first Read so an early return before proxying leaks nothing;
+// Close interrupts both ends so an aborted upload never strands the goroutine or spill file.
+func rewriteMultipartModel(r *http.Request, upstreamModel string) {
+	if upstreamModel == "" {
+		return
+	}
+	boundary := multipartBoundary(r)
+	if boundary == "" {
+		return
+	}
+	r.Body = &multipartModelRewriter{
+		orig:          r.Body,
+		boundary:      boundary,
+		upstreamModel: upstreamModel,
+	}
+	r.ContentLength = -1
+	r.Header.Del("Content-Length")
+}
+
+type multipartModelRewriter struct {
+	orig          io.ReadCloser
+	boundary      string
+	upstreamModel string
+
+	mu        sync.Mutex
+	pr        *io.PipeReader
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (m *multipartModelRewriter) closeOrig() error {
+	m.closeOnce.Do(func() {
+		m.closeErr = m.orig.Close()
+	})
+	return m.closeErr
+}
+
+func (m *multipartModelRewriter) Read(p []byte) (int, error) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	if m.pr == nil {
+		pr, pw := io.Pipe()
+		m.pr = pr
+		go m.pump(pw)
+	}
+	pr := m.pr
+	m.mu.Unlock()
+	return pr.Read(p)
+}
+
+func (m *multipartModelRewriter) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	pr := m.pr
+	m.mu.Unlock()
+	if pr != nil {
+		_ = pr.Close()
+	}
+	return m.closeOrig()
+}
+
+func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
+	defer m.closeOrig()
+	mr := multipart.NewReader(m.orig, m.boundary)
+	mw := multipart.NewWriter(pw)
+	if err := mw.SetBoundary(m.boundary); err != nil {
+		_ = pw.CloseWithError(err)
+		return
+	}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		dst, err := mw.CreatePart(part.Header)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if part.FileName() == "" && part.FormName() == modelField {
+			_, err = io.WriteString(dst, m.upstreamModel)
+		} else {
+			_, err = io.Copy(dst, part)
+		}
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		_ = part.Close()
+	}
+	_ = pw.CloseWithError(mw.Close())
 }

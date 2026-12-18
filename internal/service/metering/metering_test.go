@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/frappe/pathway/internal/domain"
 	"github.com/frappe/pathway/internal/repository/memory"
@@ -101,14 +102,66 @@ func TestUsageFieldsEmitsThePricedCounters(t *testing.T) {
 
 // A duration-shaped transcription reports seconds, not tokens: shown, and nothing priced moves.
 func TestUsageFieldsMetersAudioSeconds(t *testing.T) {
-	fields, _ := UsageFields(Report{Model: "whisper", Usage: `{"usage":{"type":"duration","seconds":12}}`})
-	if fields["audio_seconds"] != 12 {
+	fields, _ := UsageFields(Report{Model: "whisper", Usage: `{"usage":{"type":"duration","seconds":12.3}}`})
+	if fields["audio_seconds"] != 13 {
 		t.Errorf("audio_seconds = %d", fields["audio_seconds"])
 	}
 	for _, counter := range []string{"prompt_tokens", "audio_tokens"} {
 		if _, present := fields[counter]; present {
 			t.Errorf("%s invented for a transcription", counter)
 		}
+	}
+}
+
+func TestUsageFieldsMetersRealtimeDuration(t *testing.T) {
+	fields, _ := UsageFields(Report{
+		Model:          "qwen3-asr",
+		UpstreamStatus: "101",
+		Duration:       1250 * time.Millisecond,
+	})
+	if fields["request_count"] != 1 {
+		t.Errorf("request_count = %d, want 1", fields["request_count"])
+	}
+	if fields["audio_seconds"] != 2 {
+		t.Errorf("audio_seconds = %d, want 2", fields["audio_seconds"])
+	}
+
+	nonRealtime, _ := UsageFields(Report{
+		Model:          "qwen3-4b",
+		UpstreamStatus: "200",
+		Duration:       5 * time.Second,
+	})
+	if _, present := nonRealtime["audio_seconds"]; present {
+		t.Error("audio_seconds invented for a non-101 response with no usage")
+	}
+}
+
+func TestPricedFieldsBillsAudioSeconds(t *testing.T) {
+	p := &domain.Pricing{
+		ID: "mp-asr",
+		Counters: domain.CounterTable{
+			{Name: "request_count", Divisor: 1},
+			{Name: "audio_seconds", Divisor: 60},
+		},
+		Rates: map[string]int64{
+			"audio_seconds": 6_000_000,
+		},
+	}
+	fields, _ := UsageFields(Report{
+		Model:          "qwen3-asr",
+		UpstreamStatus: "101",
+		Duration:       90 * time.Second,
+		Pricing:        p,
+	})
+	cost := PricedFields(fields, p)
+	if cost != 9_000_000 {
+		t.Errorf("cost = %d, want 9000000 (1.5 min at $0.006/min)", cost)
+	}
+	if fields["p:mp-asr:audio_seconds"] != 90 {
+		t.Errorf("p:mp-asr:audio_seconds = %d, want 90", fields["p:mp-asr:audio_seconds"])
+	}
+	if fields["p:mp-asr:cost"] != 9_000_000 {
+		t.Errorf("p:mp-asr:cost = %d, want 9000000", fields["p:mp-asr:cost"])
 	}
 }
 

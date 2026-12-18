@@ -13,7 +13,7 @@ type Counter struct {
 	MinPromptTokens int64  `json:"min_prompt_tokens,omitempty"`
 }
 
-// CounterTable is every counter a pricing names, in the control plane's order. Twelve rows today
+// CounterTable is every counter a pricing names, in the control plane's order. Thirteen rows today
 // (grove/catalog/catalog.json, mirrored in testdata/counters.json); each lookup is a scan, which is
 // cheaper than a map for a table this size.
 type CounterTable []Counter
