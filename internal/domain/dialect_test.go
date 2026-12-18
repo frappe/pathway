@@ -7,12 +7,13 @@ import (
 
 func TestPathDialect(t *testing.T) {
 	for path, want := range map[string]string{
-		"/v1/chat/completions": DialectOpenAI,
-		"/v1/messages":         DialectAnthropic,
-		"/v1/messages/":        DialectAnthropic,
-		"/v1/embeddings":       DialectOpenAI,
-		"/v1/realtime":         DialectOpenAI,
-		"/":                    "",
+		"/v1/chat/completions":     DialectOpenAI,
+		"/v1/messages":             DialectAnthropic,
+		"/v1/messages/":            DialectAnthropic,
+		"/v1/embeddings":           DialectOpenAI,
+		"/v1/audio/transcriptions": DialectOpenAI,
+		"/v1/realtime":             DialectOpenAI,
+		"/":                        "",
 	} {
 		if got := PathDialect(path); got != want {
 			t.Errorf("PathDialect(%q) = %q, want %q", path, got, want)

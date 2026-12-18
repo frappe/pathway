@@ -175,3 +175,58 @@ func readFormValue(part *multipart.Part) (string, error) {
 	}
 	return strings.TrimSpace(string(value)), nil
 }
+
+// rewriteMultipartModel streams a multipart body with its `model` form field replaced by
+// upstreamModel, preserving every other part (including files) without buffering them in memory.
+func rewriteMultipartModel(r *http.Request, upstreamModel string) {
+	if upstreamModel == "" {
+		return
+	}
+	boundary := multipartBoundary(r)
+	if boundary == "" {
+		return
+	}
+	orig := r.Body
+	pr, pw := io.Pipe()
+	go func() {
+		defer orig.Close()
+		mr := multipart.NewReader(orig, boundary)
+		mw := multipart.NewWriter(pw)
+		if err := mw.SetBoundary(boundary); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		replaced := false
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+			dst, err := mw.CreatePart(part.Header)
+			if err != nil {
+				_ = part.Close()
+				_ = pw.CloseWithError(err)
+				return
+			}
+			if !replaced && part.FileName() == "" && part.FormName() == modelField {
+				replaced = true
+				_, err = io.WriteString(dst, upstreamModel)
+			} else {
+				_, err = io.Copy(dst, part)
+			}
+			_ = part.Close()
+			if err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+		}
+		_ = pw.CloseWithError(mw.Close())
+	}()
+	r.Body = pr
+	r.ContentLength = -1
+	r.Header.Del("Content-Length")
+}

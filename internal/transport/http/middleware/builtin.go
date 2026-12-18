@@ -473,10 +473,11 @@ func newTransform(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
-			// An upgrade carries the model in the query and no body at all, so this is the only
-			// rewrite it will get — the rule below never runs on it.
+			// An upgrade carries the model in the query and a multipart upload in a form field;
+			// neither has a JSON body, so the body transform chain below never runs on them.
 			rewriteQueryModel(r, state.Decision.Route.UpstreamModel)
 			if state.Body == nil {
+				rewriteMultipartModel(r, state.Decision.Route.UpstreamModel)
 				next.ServeHTTP(w, r)
 				return
 			}
