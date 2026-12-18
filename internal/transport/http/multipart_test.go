@@ -317,7 +317,8 @@ func TestJSONBodiesAreUnaffectedByTheMultipartBranch(t *testing.T) {
 }
 
 func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
-	var gotModel, gotFile, gotAuth string
+	var gotModels []string
+	var gotFile, gotAuth string
 	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		mr, err := r.MultipartReader()
@@ -337,7 +338,7 @@ func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
 			data, _ := io.ReadAll(part)
 			switch part.FormName() {
 			case "model":
-				gotModel = string(data)
+				gotModels = append(gotModels, string(data))
 			case "file":
 				gotFile = string(data)
 			}
@@ -367,7 +368,8 @@ func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
 	}}
 	handler := buildHandler(t, store, config.Config{}, 0)
 
-	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload")
+	// Include a duplicate `model` part after the file to confirm every model field is rewritten.
+	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload", "model", "unauthorized-model")
 	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
 	r.Header.Set("Content-Type", contentType)
 	r.Header.Set("Authorization", "Bearer "+secret)
@@ -377,8 +379,8 @@ func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
 	}
-	if gotModel != "morph-transcribe" || gotFile != "RIFFfake-wav-payload" || gotAuth != "Bearer morph-secret" {
-		t.Fatalf("upstream saw model=%q file=%q auth=%q", gotModel, gotFile, gotAuth)
+	if len(gotModels) != 2 || gotModels[0] != "morph-transcribe" || gotModels[1] != "morph-transcribe" || gotFile != "RIFFfake-wav-payload" || gotAuth != "Bearer morph-secret" {
+		t.Fatalf("upstream saw models=%v file=%q auth=%q", gotModels, gotFile, gotAuth)
 	}
 	if got := store.UsageOf("abc123")["audio_seconds"]; got != 6 {
 		t.Errorf("audio_seconds = %d, want 6 (ceil of 5.2)", got)

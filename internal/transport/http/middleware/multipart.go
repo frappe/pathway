@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 )
 
 // The OpenAI endpoints that carry a file — audio/transcriptions, audio/translations, images/edits,
@@ -176,8 +177,10 @@ func readFormValue(part *multipart.Part) (string, error) {
 	return strings.TrimSpace(string(value)), nil
 }
 
-// rewriteMultipartModel streams a multipart body with its `model` form field replaced by
-// upstreamModel, preserving every other part (including files) without buffering them in memory.
+// rewriteMultipartModel wraps a multipart body so every `model` form field is replaced with
+// upstreamModel on read, streaming all other parts (including files) without buffering them.
+// The worker starts lazily on the first Read so an early return before proxying leaks nothing;
+// Close interrupts both ends so an aborted upload never strands the goroutine or spill file.
 func rewriteMultipartModel(r *http.Request, upstreamModel string) {
 	if upstreamModel == "" {
 		return
@@ -186,47 +189,84 @@ func rewriteMultipartModel(r *http.Request, upstreamModel string) {
 	if boundary == "" {
 		return
 	}
-	orig := r.Body
-	pr, pw := io.Pipe()
-	go func() {
-		defer orig.Close()
-		mr := multipart.NewReader(orig, boundary)
-		mw := multipart.NewWriter(pw)
-		if err := mw.SetBoundary(boundary); err != nil {
+	r.Body = &multipartModelRewriter{
+		orig:          r.Body,
+		boundary:      boundary,
+		upstreamModel: upstreamModel,
+	}
+	r.ContentLength = -1
+	r.Header.Del("Content-Length")
+}
+
+type multipartModelRewriter struct {
+	orig          io.ReadCloser
+	boundary      string
+	upstreamModel string
+
+	mu     sync.Mutex
+	pr     *io.PipeReader
+	closed bool
+}
+
+func (m *multipartModelRewriter) Read(p []byte) (int, error) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	if m.pr == nil {
+		pr, pw := io.Pipe()
+		m.pr = pr
+		go m.pump(pw)
+	}
+	pr := m.pr
+	m.mu.Unlock()
+	return pr.Read(p)
+}
+
+func (m *multipartModelRewriter) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	pr := m.pr
+	m.mu.Unlock()
+	if pr != nil {
+		_ = pr.Close()
+	}
+	return m.orig.Close()
+}
+
+func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
+	defer m.orig.Close()
+	mr := multipart.NewReader(m.orig, m.boundary)
+	mw := multipart.NewWriter(pw)
+	if err := mw.SetBoundary(m.boundary); err != nil {
+		_ = pw.CloseWithError(err)
+		return
+	}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
 			_ = pw.CloseWithError(err)
 			return
 		}
-		replaced := false
-		for {
-			part, err := mr.NextPart()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			dst, err := mw.CreatePart(part.Header)
-			if err != nil {
-				_ = part.Close()
-				_ = pw.CloseWithError(err)
-				return
-			}
-			if !replaced && part.FileName() == "" && part.FormName() == modelField {
-				replaced = true
-				_, err = io.WriteString(dst, upstreamModel)
-			} else {
-				_, err = io.Copy(dst, part)
-			}
-			_ = part.Close()
-			if err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
+		dst, err := mw.CreatePart(part.Header)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
 		}
-		_ = pw.CloseWithError(mw.Close())
-	}()
-	r.Body = pr
-	r.ContentLength = -1
-	r.Header.Del("Content-Length")
+		if part.FileName() == "" && part.FormName() == modelField {
+			_, err = io.WriteString(dst, m.upstreamModel)
+		} else {
+			_, err = io.Copy(dst, part)
+		}
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		_ = part.Close()
+	}
+	_ = pw.CloseWithError(mw.Close())
 }

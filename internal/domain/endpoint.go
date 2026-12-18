@@ -16,6 +16,7 @@ var endpointOutputs = map[string]string{
 	"/v1/embeddings":           "embeddings",
 	"/v1/audio/transcriptions": "transcription",
 	"/v1/audio/translations":   "transcription",
+	"/v1/realtime":             "transcription",
 }
 
 // ServesRoute reports whether this route answers on this surface and path — what the model gives,
