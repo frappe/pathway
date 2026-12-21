@@ -340,6 +340,9 @@ was unreadable turns one broken dependency into an outage.
 | pathway outgrows the unit's `MemoryMax` | the kernel kills it inside its own cgroup and systemd starts it again 2s later: live streams drop, the rest of the box is untouched. Without a cap the whole box runs out and the kernel picks what dies |
 | the upstream's body breaks off | `cut=upstream`, and the hop counts against the target. An event stream ends in an `upstream broke off the stream` error event; any other body is dropped |
 | the client drips its body | **408** once 60s pass without the part `body` reads; nothing is routed or billed |
+| a vendor route is sent a form broken past its `model` | the rewrite of the form's `model` finds it: the client's **400** `could not read request body` (**413** over the cap), `cut=client_left`, and nothing is held against the vendor or its key. An engine is sent the form as it came and answers for it |
+| a realtime session reaches `realtime_max_duration`, or the gateway drains | both sides of the session are closed, whether or not the client is still reading; the client sees the connection close. The session is metered up to then, its slot released, and the access line's `reason` says which it was |
+| a realtime client stops reading its session | once it has taken nothing of what the upstream sent for `upstream_read_timeout`, both sides are closed; `cut=client_left`, metered up to then, and the hop does not count against the target. A session nobody is speaking into is not cut |
 | every replica is full | waits up to `capacity_wait`, then **429**, distinct from 503 on purpose: the model is up. Nothing is claimed or billed while waiting |
 | the model has no placement | **503** |
 | the control plane is down | nothing happens. The gateway serves the last table it was pushed, indefinitely |

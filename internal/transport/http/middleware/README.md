@@ -33,8 +33,15 @@ The ingress chain is the same machinery, six entries: `recover`, `accesslog`, `d
 `/v1/audio/translations`, `/v1/images/edits`, `/v1/files` — it arrives as a form field rather than a
 JSON key. `body` branches on the content type and reads the form through a tee, stopping at `model`,
 then hands the request on as the exact bytes the client sent: same boundary, same part ordering, same
-encoding. A form is never re-encoded, and never becomes a `transform.Body`, so the transform stage
-skips it rather than trying to serialise a form as JSON.
+encoding. A form never becomes a `transform.Body`, so the transform stage skips it rather than
+trying to serialise a form as JSON.
+
+A vendor route is the one exception to the exact bytes. Its model is sold under another id
+(`upstream_model`), so `transform` re-encodes the form as it streams: every `model` field carries
+the vendor's id — a second one after the file included, which would otherwise name a model the
+caller was never granted — and every other part goes through unheld. The new length is not known
+ahead, so the upload goes chunked, without a `Content-Length`. An engine route has no upstream id
+and keeps the exact bytes.
 
 Two consequences worth knowing:
 
@@ -69,8 +76,10 @@ so `body` takes the model from the **query string**, which is where the OpenAI r
 (`?model=…`, and `?user=` for the session hint). It reads and restores nothing: stamping a
 `Content-Length` on an upgrade breaks the handshake before it reaches an engine.
 
-Everything else applies unchanged — the key is resolved, the grant is checked, a route is picked,
-and `/v1/realtime` is not a path any output claims, so any model may serve it. Two consequences:
+Everything else applies unchanged — the key is resolved, the grant is checked, and a route is picked
+among the models that give `transcription`: the path is claimed by that output like
+`/v1/audio/transcriptions`, so a model that declares its outputs without it is our 404. Two
+consequences:
 
 - **Usage lands at disconnect, not at connect.** `meter` is deferred, and for a hijacked connection
   the handler does not return until the session ends, so an open session is unbilled for as long as
