@@ -130,6 +130,9 @@ func newAccessLog(deps Deps) (Middleware, error) {
 				if len(state.Meta) > 0 {
 					attrs = append(attrs, metaGroup(state.Meta))
 				}
+				if state.Form != nil {
+					attrs = append(attrs, state.Form.settings())
+				}
 				access.LogAttrs(r.Context(), slog.LevelInfo, "access", attrs...)
 			}()
 

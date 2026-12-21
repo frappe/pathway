@@ -445,6 +445,52 @@ func TestAVendorUploadIsLoggedWithTheFieldsAfterItsModel(t *testing.T) {
 	}
 }
 
+// How an upload asked to be answered decides what it is billed by, so the access line has it for
+// every team, opted into the payload log or not: the settings its form set and no others, and
+// nothing of the kind on an upload that set none or a request that is not an upload.
+func TestAnUploadsAccessLineCarriesItsSettings(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi","usage":{"type":"duration","seconds":1}}`)
+	}))
+	t.Cleanup(vendor.Close)
+	var access bytes.Buffer
+	handler := buildHandler(t, vendorTranscriptionStore(vendor.URL), config.Config{}, 0, func(s *Services) {
+		s.Access = slog.New(slog.NewJSONHandler(&access, nil))
+	})
+	upload := func(fields ...string) map[string]any {
+		access.Reset()
+		body, contentType := multipartForm(t, fields...)
+		r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		r.Header.Set("Authorization", "Bearer "+secret)
+		handler.ServeHTTP(httptest.NewRecorder(), r)
+		form, _ := accessLines(t, &access)[0]["form"].(map[string]any)
+		return form
+	}
+
+	asked := upload("model", "morph/transcribe", "@file", "RIFF", "stream", "true", "response_format", "text",
+		"prompt", "a name the line must not hold")
+	if want := map[string]any{"response_format": "text", "stream": "true"}; !maps.Equal(asked, want) {
+		t.Errorf("form = %v, want %v", asked, want)
+	}
+	long := upload("model", "morph/transcribe", "@file", "RIFF", "language", strings.Repeat("x", 100))
+	if want := map[string]any{"language": strings.Repeat("x", 32)}; !maps.Equal(long, want) {
+		t.Errorf("form = %v, want %v", long, want)
+	}
+	if bare := upload("model", "morph/transcribe", "@file", "RIFF"); bare != nil {
+		t.Errorf("an upload that set nothing has form = %v", bare)
+	}
+
+	f := newFixture(t, jsonEngine(`{`+usageObject+`}`))
+	chat := captureAccess(t, f)
+	f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[]}`)
+	if line := accessLines(t, chat)[0]; line["form"] != nil {
+		t.Errorf("a chat request's line has form = %v", line["form"])
+	}
+}
+
 // Morph answers a subtitle file with no usage and bills the audio all the same, so the gateway
 // would charge nothing for it. Refused as the client's 400 wherever the field sits in the form,
 // and a format that is metered, or a vendor nobody measured, goes through as sent.

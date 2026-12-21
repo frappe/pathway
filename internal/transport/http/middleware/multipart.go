@@ -122,6 +122,26 @@ func (f *formFields) MarshalJSON() ([]byte, error) {
 	return sonic.Marshal(f.values)
 }
 
+// uploadSettings are the form fields the access line carries for every upload: how it asked to be
+// answered, which is what it is billed by, never what it held. settingKeep bounds each on the line.
+var uploadSettings = []string{formatField, "stream", "language"}
+
+const settingKeep = 32
+
+// settings is those of them the client sent, as the access line's `form` group. With none sent the
+// group is empty, which a slog handler leaves off the line.
+func (f *formFields) settings() slog.Attr {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var attrs []any
+	for _, name := range uploadSettings {
+		if value := f.values[name]; value != "" {
+			attrs = append(attrs, slog.String(name, value[:min(len(value), settingKeep)]))
+		}
+	}
+	return slog.Group("form", attrs...)
+}
+
 // fileStandIn is what the payload log says of a file part: its name and its type.
 func fileStandIn(part *multipart.Part) string {
 	return "[file " + part.FileName() + " " + or(part.Header.Get("Content-Type"), "-") + "]"

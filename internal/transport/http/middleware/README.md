@@ -202,6 +202,11 @@ the model that served instead, `-` when the one asked for did. `served_model` is
 upstream answered under when that is not the one the client knows the serving model by — a dated
 snapshot, a vendor's own spelling of an alias — read off its usage line; `-` when it is the same,
 or the answer named none.
+An upload's line also carries `form`, holding whichever of `response_format`, `stream` and
+`language` its form set, each cut at 32 bytes; one left out is not there, and with none set there
+is no `form` at all. They are how an upload is answered and billed, so every team's line has them;
+what else the form held is the payload log's. On a route to our own engine a field after `model`
+is missing whether sent or not, since that form is not walked.
 
 What the vendor said of the hop in its own headers is on the line too, and nowhere else — the
 proxy strips every upstream header a client has no use for before the response goes on.
