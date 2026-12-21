@@ -296,6 +296,19 @@ func TestAnUnconfiguredBoxDropsTheServiceTier(t *testing.T) {
 	}
 }
 
+func TestRealtimeMaxDurationParsesAndDiffs(t *testing.T) {
+	resolved, err := Dynamic{RealtimeMaxDuration: "2h"}.Resolve(Defaults())
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved.RealtimeMaxDuration != 2*time.Hour {
+		t.Fatalf("RealtimeMaxDuration = %v, want 2h", resolved.RealtimeMaxDuration)
+	}
+	if changed := diff(Defaults(), resolved); !slices.Contains(changed, "realtime_max_duration") {
+		t.Errorf("diff = %v, want realtime_max_duration", changed)
+	}
+}
+
 func sameResolved(a, b Resolved) bool {
 	return a.LogLevel == b.LogLevel &&
 		SameList(a.Middleware, b.Middleware) &&
@@ -303,6 +316,7 @@ func sameResolved(a, b Resolved) bool {
 		a.SyntheticSessionTTL == b.SyntheticSessionTTL &&
 		a.MaxBodyBytes == b.MaxBodyBytes &&
 		a.UpstreamReadTimeout == b.UpstreamReadTimeout &&
+		a.RealtimeMaxDuration == b.RealtimeMaxDuration &&
 		a.UpstreamTLSVerify == b.UpstreamTLSVerify &&
 		a.UpstreamKeepaliveTimeout == b.UpstreamKeepaliveTimeout &&
 		a.Maintenance == b.Maintenance &&

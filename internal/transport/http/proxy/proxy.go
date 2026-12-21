@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -59,18 +60,20 @@ type Outcome struct {
 	Class string
 	// Hop is when each event of the dial and the exchange happened, for the access line. Nil
 	// when the target could not even be parsed.
-	Hop *Hop
+	Hop        *Hop
+	UpgradedAt time.Time
 }
 
 // StatusClientClosed is what the access line shows for a client that left before it was answered.
 // Nobody receives it; it keeps those requests out of the 502s and 503s.
 const StatusClientClosed = 499
 
-// Why the hop was cancelled after its headers: the upstream went silent, or the client stopped
-// taking the body while the upstream was still sending it.
+// Why the hop was cancelled: the upstream went silent after its headers, the client stopped
+// taking the body while the upstream was still sending it, or the client's own body was refused.
 var (
 	errUpstreamIdle = errors.New("the upstream sent nothing for the read timeout")
 	errClientIdle   = errors.New("the client took nothing for the read timeout")
+	errClientBody   = errors.New("the client's body was refused")
 )
 
 // Options are the dials that used to be nginx directives.
@@ -78,8 +81,9 @@ type Options struct {
 	// ReadTimeout bounds the upstream's silence: the wait for its headers, and every wait for
 	// more of its body after them. Long: a model may think for minutes before its first token.
 	// A client that takes none of that body is given the same wait before the upstream is let go.
-	ReadTimeout time.Duration
-	DialTimeout time.Duration
+	ReadTimeout         time.Duration
+	RealtimeMaxDuration time.Duration
+	DialTimeout         time.Duration
 	// KeepaliveTimeout is how long an unused upstream connection stays in the pool.
 	KeepaliveTimeout time.Duration
 	// VerifyUpstream turns on certificate verification for engine and ingress hops. Per target here,
@@ -125,10 +129,20 @@ type Proxy struct {
 	mu         sync.RWMutex
 	opts       Options
 	transports map[string]http.RoundTripper
+
+	rtMu     sync.Mutex
+	rt       map[*realtimeSession]struct{}
+	rtClosed bool
+	rtWG     sync.WaitGroup
 }
 
 func New(opts Options, log *slog.Logger) *Proxy {
-	return &Proxy{opts: opts.withDefaults(), log: log, transports: map[string]http.RoundTripper{}}
+	return &Proxy{
+		opts:       opts.withDefaults(),
+		log:        log,
+		transports: map[string]http.RoundTripper{},
+		rt:         map[*realtimeSession]struct{}{},
+	}
 }
 
 // Reconfigure replaces the options and DROPS the transport pool. Verification and the header
@@ -166,12 +180,16 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 	outcome.Hop = events
 
 	var tee *usageTee
+	var session *realtimeSession
 	defer func() {
 		events.mark(hopDone)
 		if tee != nil {
 			outcome.Usage = tee.Usage()
 			outcome.UsageStart = tee.UsageStart()
 			outcome.ServedModel = tee.Model()
+		}
+		if session != nil {
+			outcome.Reason = cmp.Or(session.endedBy(), outcome.Reason)
 		}
 		outcome.Cut = cutBy(hop, r.Context(), tee)
 		// A hop that did not finish is classed by who ended it, whatever its headers said.
@@ -225,6 +243,12 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 			// io.ReadWriteCloser to write back to the engine. The tee is read-only and would fail
 			// the handshake — and a hijacked stream has no usage frame to scrape anyway.
 			if resp.StatusCode == http.StatusSwitchingProtocols {
+				outcome.UpgradedAt = time.Now()
+				// Anything else is no upgrade ReverseProxy will go through with.
+				if upstreamSide, ok := resp.Body.(io.ReadWriteCloser); ok {
+					session = p.trackRealtime(upstreamSide, cancel)
+					resp.Body = session
+				}
 				return nil
 			}
 			idle := newIdleBody(resp.Body, p.readTimeout(), cancel, events)
@@ -261,6 +285,16 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 				w.WriteHeader(StatusClientClosed)
 				return
 			}
+			// A body one of our own readers refused, a form that could not be rewritten: the
+			// client's to hear of, and the hop is cut as theirs, so it says nothing of the upstream.
+			var refused domain.Denial
+			if errors.As(err, &refused) {
+				p.log.Debug("the client's body was refused", "rid", rid, "target", target, "err", err)
+				cancel(errClientBody)
+				outcome.Reason = refused.Reason
+				respond.DenialFor(w, r, refused)
+				return
+			}
 			// Status stays 0, which is what marks the hop failed: the connection never got far
 			// enough to have one.
 			p.log.Error("upstream hop failed", "rid", rid, "target", target, "err", err)
@@ -282,6 +316,14 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 		},
 	}
 
+	// An upgrade's client side is taken as ReverseProxy hijacks it, so its session can end both.
+	if r.Header.Get("Upgrade") != "" {
+		w = clientSide{ResponseWriter: w, taken: func(client net.Conn) {
+			if session != nil {
+				session.attach(client)
+			}
+		}}
+	}
 	// ReverseProxy clones the outbound request off this context and composes its own trace with
 	// the one already there, so the hop's events are reported without touching Rewrite.
 	reverse.ServeHTTP(w, r.WithContext(httptrace.WithClientTrace(hop, events.trace())))
@@ -315,7 +357,7 @@ func cutBy(hop, client context.Context, tee *usageTee) string {
 	switch {
 	case context.Cause(hop) == errUpstreamIdle:
 		return domain.CutUpstreamIdle
-	case client.Err() != nil, context.Cause(hop) == errClientIdle:
+	case client.Err() != nil, context.Cause(hop) == errClientIdle, context.Cause(hop) == errClientBody:
 		return domain.CutClientLeft
 	case tee != nil && tee.failed:
 		return domain.CutUpstream

@@ -35,6 +35,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
   "capacity_wait": "0s",
   "max_body_bytes": 33554432,
   "upstream_read_timeout": "600s",
+  "realtime_max_duration": "4h",
   "upstream_tls_verify": false,
   "upstream_keepalive_timeout": "300s",
   "drain_timeout": "630s",
@@ -67,7 +68,14 @@ its first token needs it raised; a stream that talks for an hour does not. Runni
 headers is a **504** `upstream timed out`; after them, an event stream ends in an error event (see
 [Streaming](../transport/http/proxy/README.md#streaming)) and the access line says `cut=upstream_idle`.
 Either end is `failure_class=timeout` on the line. A client that takes none of a body is given the
-same wait before its upstream is let go, and that is the client's: `cut=client_left`.
+same wait before its upstream is let go, and that is the client's: `cut=client_left`. A realtime
+session's client is held to it too, for what the upstream has sent it; a silent upstream there is
+never cut.
+
+`realtime_max_duration` is the longest a realtime session (`/v1/realtime`, a `101`) may stay open
+before the gateway closes it; `"0s"` lifts the cap. It is read when a session opens, so a change
+applies to the sessions opened after it. See
+[Realtime sessions](../transport/http/middleware/README.md#realtime-sessions).
 
 `upstream_keepalive_timeout` is how long an unused upstream connection is kept; the first request
 to a host after it pays a dial and a TLS handshake. An upstream that closes idle connections sooner

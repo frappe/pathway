@@ -17,9 +17,11 @@ const (
 // vendorPaths are the paths a vendor serves, each owned by one dialect's surface. A new
 // surface for a dialect (say /v1/responses for OpenAI) is a row here.
 var vendorPaths = map[string]string{
-	"/v1/chat/completions": DialectOpenAI,
-	"/v1/embeddings":       DialectOpenAI,
-	"/v1/messages":         DialectAnthropic,
+	"/v1/chat/completions":     DialectOpenAI,
+	"/v1/embeddings":           DialectOpenAI,
+	"/v1/audio/transcriptions": DialectOpenAI,
+	"/v1/realtime":             DialectOpenAI,
+	"/v1/messages":             DialectAnthropic,
 }
 
 // PathDialect is the dialect that owns a vendor path, "" for any other path.

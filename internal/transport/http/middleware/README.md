@@ -33,8 +33,15 @@ The ingress chain is the same machinery, six entries: `recover`, `accesslog`, `d
 `/v1/audio/translations`, `/v1/images/edits`, `/v1/files` — it arrives as a form field rather than a
 JSON key. `body` branches on the content type and reads the form through a tee, stopping at `model`,
 then hands the request on as the exact bytes the client sent: same boundary, same part ordering, same
-encoding. A form is never re-encoded, and never becomes a `transform.Body`, so the transform stage
-skips it rather than trying to serialise a form as JSON.
+encoding. A form never becomes a `transform.Body`, so the transform stage skips it rather than
+trying to serialise a form as JSON.
+
+A vendor route is the one exception to the exact bytes. Its model is sold under another id
+(`upstream_model`), so `transform` re-encodes the form as it streams: every `model` field carries
+the vendor's id — a second one after the file included, which would otherwise name a model the
+caller was never granted — and every other part goes through unheld. The new length is not known
+ahead, so the upload goes chunked, without a `Content-Length`. An engine route has no upstream id
+and keeps the exact bytes.
 
 Two consequences worth knowing:
 
@@ -50,6 +57,15 @@ Two consequences worth knowing:
   over a full disk.
 - A request that announces a `Content-Length` over `max_body_bytes` is refused before anything is
   read; a chunked one is caught mid-stream instead, after the route was already picked.
+- **A form the rewrite cannot read is the client's.** `body` stops at `model`, so on a vendor route
+  it is the rewrite that finds a form broken past it: no closing boundary, a part cut short, a body
+  over the cap. The client gets the refusal `body` would have given — **400** `could not read
+  request body`, **413**, **408** — and the hop reads `cut=client_left`: nothing is held against the
+  vendor or its key. An engine is sent the form as it came and answers for it itself.
+- **A format the vendor answers without usage is refused.** The same pass reads `response_format`:
+  one the route's vendor lists (`vendor.RefusedFormats`: `srt` and `vtt` at Morph) is the client's
+  **400**, as the answer would carry nothing to charge on. Why, and what would serve them, is in
+  [vendor_quirks.md](../../../service/vendor/vendor_quirks.md).
 - **Only what `body` reads is on a clock.** Every body `body` reads — a whole JSON body, a form up
   to its `model` — must arrive within 60 seconds of the headers or the request is a **408**: header
   timeouts stop at the headers, and without this a client dripping its body holds a goroutine and up
@@ -64,18 +80,48 @@ so `body` takes the model from the **query string**, which is where the OpenAI r
 (`?model=…`, and `?user=` for the session hint). It reads and restores nothing: stamping a
 `Content-Length` on an upgrade breaks the handshake before it reaches an engine.
 
-Everything else applies unchanged — the key is resolved, the grant is checked, a route is picked,
-and `/v1/realtime` is not a path any output claims, so any model may serve it. Two consequences:
+Everything else applies unchanged — the key is resolved, the grant is checked, and a route is picked
+among the models that give `transcription`: the path is claimed by that output like
+`/v1/audio/transcriptions`, so a model that declares its outputs without it is our 404. Two
+consequences:
 
 - **Usage lands at disconnect, not at connect.** `meter` is deferred, and for a hijacked connection
   the handler does not return until the session ends, so an open session is unbilled for as long as
-  it stays open — and it is one `request_count` however long it ran. There are no token counts: once
-  the connection is hijacked the usage tee never sees a frame.
+  it stays open — at close it records one `request_count` and its connected wall-clock duration as
+  `audio_seconds` (rounded up, priced when the pushed `pricing.counters` table includes
+  `audio_seconds`). There are no token counts: once the connection is hijacked the usage tee never
+  sees a frame.
 - **The in-flight slot is held for the whole session.** The capacity gate was written for requests
   measured in seconds, so a long realtime session makes its engine look busier than it is.
+  `realtime_max_duration` defaults to `4h` (`0` disables it) to cap session length and force slot
+  release and metering on runaway sessions; open sessions are also closed during drain so their
+  deferred metering lands before exit.
 
 `ModifyResponse` deliberately skips the usage tee on a `101`: ReverseProxy needs that body to stay an
-`io.ReadWriteCloser` to write back to the engine, and wrapping it fails the handshake outright.
+`io.ReadWriteCloser` to write back to the engine, and wrapping it read-only fails the handshake
+outright. Each `101` is tracked by the proxy as a session (`proxy/realtime.go`), which forwards
+`CloseWrite` and holds both sides: the upstream's, and the client's once it is hijacked. The cap and
+a drain close both, because closing the upstream alone leaves the handler blocked on a client that
+stopped reading, its slot held and nothing metered.
+
+A client that stops reading is not left to the cap. What the upstream sends is the client's to take,
+and one that takes nothing of it for `upstream_read_timeout` is let go like a client that stopped
+reading any other response: both sides closed, `cut=client_left`, the session metered up to then.
+The clock runs only while there are bytes waiting on the client, so a session nobody is speaking
+into is never cut by it, and neither is a slow client that keeps taking.
+
+However it ends, the client sees the connection close, with no WebSocket close frame — the gateway
+reads no frames and writes none — and the access line says who ended it: `reason` is `realtime
+session reached realtime_max_duration`, `gateway draining` or `client stopped reading the realtime
+session`, blank when either side hung up.
+
+**Billed on the clock, not on what the vendor counted.** A session's `audio_seconds` are the seconds
+it stayed connected. A socket left open and silent is billed like one that spoke, and a vendor that
+bills the audio it heard, or tokens, charges us something other than what we charged. Billing what
+the vendor reports instead means reading the session: taking each frame apart for its usage events,
+turn by turn, and writing frames of our own. That is a gateway that terminates the WebSocket, not
+this tunnel — a different hop, not a patch on this one. Worth considering only once a vendor's bill
+and our seconds are seen to drift apart, which is Grove's vendor reconciliation to show.
 
 ## The payload log
 

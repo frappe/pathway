@@ -36,6 +36,7 @@ type Deps struct {
 	// Maintenance refuses new requests while in-flight ones finish; InFlight counts those let through.
 	Maintenance func() bool
 	InFlight    *atomic.Int64
+	RealtimeWG  *sync.WaitGroup
 	Log         *slog.Logger
 	// Access is the per-request record. Separate from Log because it is a record, not a
 	// diagnostic, and must not move when the log level does.

@@ -2,13 +2,18 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
+
+	"github.com/frappe/pathway/internal/domain"
 )
 
 // The OpenAI endpoints that carry a file — audio/transcriptions, audio/translations, images/edits,
@@ -18,6 +23,7 @@ import (
 const (
 	modelField   = "model"
 	sessionField = "user"
+	formatField  = "response_format"
 	// maxFieldBytes bounds a form value this reads. A model name is tens of bytes; the limit is here
 	// so a part *named* `model` cannot make the gateway hold a large one.
 	maxFieldBytes = 4 << 10
@@ -174,4 +180,138 @@ func readFormValue(part *multipart.Part) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(value)), nil
+}
+
+// rewriteMultipartModel wraps a multipart body so every `model` form field is replaced with
+// upstreamModel on read, streaming all other parts (including files) without buffering them, and
+// a `response_format` among refusedFormats ends the upload as the client's 400.
+// The worker starts lazily on the first Read so an early return before proxying leaks nothing;
+// Close interrupts both ends so an aborted upload never strands the goroutine or spill file.
+func rewriteMultipartModel(r *http.Request, upstreamModel string, refusedFormats []string) {
+	if upstreamModel == "" && len(refusedFormats) == 0 {
+		return
+	}
+	boundary := multipartBoundary(r)
+	if boundary == "" {
+		return
+	}
+	r.Body = &multipartModelRewriter{
+		orig:           r.Body,
+		boundary:       boundary,
+		upstreamModel:  upstreamModel,
+		refusedFormats: refusedFormats,
+	}
+	r.ContentLength = -1
+	r.Header.Del("Content-Length")
+}
+
+type multipartModelRewriter struct {
+	orig           io.ReadCloser
+	boundary       string
+	upstreamModel  string
+	refusedFormats []string
+
+	mu        sync.Mutex
+	pr        *io.PipeReader
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (m *multipartModelRewriter) closeOrig() error {
+	m.closeOnce.Do(func() {
+		m.closeErr = m.orig.Close()
+	})
+	return m.closeErr
+}
+
+func (m *multipartModelRewriter) Read(p []byte) (int, error) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	if m.pr == nil {
+		pr, pw := io.Pipe()
+		m.pr = pr
+		go m.pump(pw)
+	}
+	pr := m.pr
+	m.mu.Unlock()
+	return pr.Read(p)
+}
+
+func (m *multipartModelRewriter) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	pr := m.pr
+	m.mu.Unlock()
+	if pr != nil {
+		_ = pr.Close()
+	}
+	return m.closeOrig()
+}
+
+// pump ends the pipe on what stopped the rewrite. Whatever did was in the client's form, so the
+// hop is handed a refusal of the body: the client's to hear of, not a failure of the upstream.
+func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
+	defer m.closeOrig()
+	err := m.rewrite(pw)
+	var refused domain.Denial
+	if err != nil && !errors.As(err, &refused) {
+		err = unreadableBody(err)
+	}
+	_ = pw.CloseWithError(err)
+}
+
+func (m *multipartModelRewriter) rewrite(pw *io.PipeWriter) error {
+	mr := multipart.NewReader(m.orig, m.boundary)
+	mw := multipart.NewWriter(pw)
+	if err := mw.SetBoundary(m.boundary); err != nil {
+		return err
+	}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			return mw.Close()
+		}
+		if err != nil {
+			return err
+		}
+		body, err := m.partBody(part)
+		if err != nil {
+			return err
+		}
+		dst, err := mw.CreatePart(part.Header)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(dst, body); err != nil {
+			return err
+		}
+		_ = part.Close()
+	}
+}
+
+// partBody is what goes upstream for a part: the upstream's name for a `model` field, a
+// `response_format` once it is one the vendor is sent, and any other part as it came.
+func (m *multipartModelRewriter) partBody(part *multipart.Part) (io.Reader, error) {
+	if part.FileName() != "" {
+		return part, nil
+	}
+	switch {
+	case part.FormName() == modelField && m.upstreamModel != "":
+		return strings.NewReader(m.upstreamModel), nil
+	case part.FormName() == formatField && len(m.refusedFormats) > 0:
+		format, err := readFormValue(part)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(m.refusedFormats, strings.ToLower(format)) {
+			return nil, domain.Deny(http.StatusBadRequest,
+				"response_format "+format+" is not supported for this model: ask for json, verbose_json or text")
+		}
+		return strings.NewReader(format), nil
+	}
+	return part, nil
 }

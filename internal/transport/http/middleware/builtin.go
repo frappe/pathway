@@ -21,6 +21,7 @@ import (
 	"github.com/frappe/pathway/internal/service/metering"
 	"github.com/frappe/pathway/internal/service/routing"
 	"github.com/frappe/pathway/internal/service/transform"
+	"github.com/frappe/pathway/internal/service/vendor"
 	"github.com/frappe/pathway/internal/transport/http/proxy"
 	"github.com/frappe/pathway/internal/transport/respond"
 )
@@ -431,11 +432,22 @@ func newMeter(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
+			upgraded := isUpgrade(r)
+			if upgraded && deps.RealtimeWG != nil {
+				deps.RealtimeWG.Add(1)
+			}
 			defer func() {
+				if upgraded && deps.RealtimeWG != nil {
+					defer deps.RealtimeWG.Done()
+				}
 				// The request's own context is cancelled the moment the client hangs up, which is
 				// exactly when this matters most. context.WithoutCancel keeps the store call alive.
 				ctx := withoutCancel(r.Context())
 				deps.Routing.Release(ctx, state.Decision.Route, state.Decision.RequestID)
+				var dur time.Duration
+				if !state.Outcome.UpgradedAt.IsZero() && strings.TrimRight(r.URL.Path, "/") == "/v1/realtime" {
+					dur = time.Since(state.Outcome.UpgradedAt)
+				}
 				deps.Metering.Record(ctx, metering.Report{
 					RequestID:      state.RequestID,
 					Prefix:         state.Identity.Prefix(),
@@ -450,6 +462,7 @@ func newMeter(deps Deps) (Middleware, error) {
 					UpstreamStatus: statusText(state.Outcome.Status),
 					Reason:         state.Outcome.Reason,
 					Cut:            state.Outcome.Cut,
+					Duration:       dur,
 				})
 			}()
 			next.ServeHTTP(w, r)
@@ -465,10 +478,12 @@ func newTransform(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
-			// An upgrade carries the model in the query and no body at all, so this is the only
-			// rewrite it will get — the rule below never runs on it.
+			// An upgrade carries the model in the query and a multipart upload in a form field;
+			// neither has a JSON body, so the body transform chain below never runs on them.
 			rewriteQueryModel(r, state.Decision.Route.UpstreamModel)
 			if state.Body == nil {
+				route := state.Decision.Route
+				rewriteMultipartModel(r, route.UpstreamModel, vendor.Of(route).RefusedFormats())
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -668,17 +683,20 @@ func isUpgrade(r *http.Request) bool {
 }
 
 func denyUnreadableBody(w http.ResponseWriter, r *http.Request, err error) {
+	Deny(w, r, unreadableBody(err))
+}
+
+// unreadableBody is the refusal for a body that could not be read, by what stopped the read.
+func unreadableBody(err error) domain.Denial {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		Deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
-		return
+		return domain.Deny(http.StatusRequestEntityTooLarge, "request body too large")
 	}
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		Deny(w, r, domain.Deny(http.StatusRequestTimeout, "request body not received in time"))
-		return
+		return domain.Deny(http.StatusRequestTimeout, "request body not received in time")
 	}
-	Deny(w, r, domain.Deny(http.StatusBadRequest, "could not read request body"))
+	return domain.Deny(http.StatusBadRequest, "could not read request body")
 }
 
 // applySessionHeader lets an explicit header beat the body's `user`, which is a best-effort hint.

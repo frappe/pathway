@@ -29,6 +29,12 @@ func (morph) DroppedFields() []string {
 	return []string{"run_id", "parent_run_id", "run_final", "program_id", "parent_program_id", "program_final"}
 }
 
+// RefusedFormats: Morph answers a transcription asked for as `srt` or `vtt` with the subtitle file
+// alone, no usage in the body or in a header, and bills the audio as for any other format
+// (2026-12-21: 421 input tokens each for one 33.6 s clip). `text` carries none either and is
+// still sent.
+func (morph) RefusedFormats() []string { return []string{"srt", "vtt"} }
+
 // FoldToolChanges: Morph answers 400 `system blocks must be of type 'text'` to the turn Claude
 // Code 2.1 loads a deferred tool with, a `role: system` message of `tool_addition` blocks
 // (`{"tool": {"type": "tool_definition", "definition": {...}}}`) beside its text. Each definition

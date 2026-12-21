@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -313,5 +314,173 @@ func TestJSONBodiesAreUnaffectedByTheMultipartBranch(t *testing.T) {
 	}
 	if got := f.store.UsageOf("abc123")["total_tokens"]; got != 120 {
 		t.Errorf("total_tokens = %d, want 120", got)
+	}
+}
+
+func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
+	var gotModels []string
+	var gotFile, gotAuth string
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for {
+			part, perr := mr.NextPart()
+			if perr == io.EOF {
+				break
+			}
+			if perr != nil {
+				http.Error(w, perr.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(part)
+			switch part.FormName() {
+			case "model":
+				gotModels = append(gotModels, string(data))
+			case "file":
+				gotFile = string(data)
+			}
+			part.Close()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"hello","usage":{"type":"duration","seconds":5.2}}`))
+	}))
+	t.Cleanup(vendor.Close)
+
+	store := vendorTranscriptionStore(vendor.URL)
+	handler := buildHandler(t, store, config.Config{}, 0)
+
+	// Include a duplicate `model` part after the file to confirm every model field is rewritten.
+	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload", "model", "unauthorized-model")
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+	}
+	if len(gotModels) != 2 || gotModels[0] != "morph-transcribe" || gotModels[1] != "morph-transcribe" || gotFile != "RIFFfake-wav-payload" || gotAuth != "Bearer morph-secret" {
+		t.Fatalf("upstream saw models=%v file=%q auth=%q", gotModels, gotFile, gotAuth)
+	}
+	if got := store.UsageOf("abc123")["audio_seconds"]; got != 6 {
+		t.Errorf("audio_seconds = %d, want 6 (ceil of 5.2)", got)
+	}
+}
+
+// vendorTranscriptionStore grants the test key one vendor transcription model, sold under its own id.
+func vendorTranscriptionStore(vendorURL string) *memory.Store {
+	store := memory.New()
+	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
+		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
+	}
+	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe")}
+	store.Routes["morph/transcribe"] = []domain.Route{{
+		EngineURL:        vendorURL,
+		Healthy:          true,
+		Kind:             "provider",
+		Vendor:           "morph",
+		Dialect:          domain.DialectOpenAI,
+		UpstreamModel:    "morph-transcribe",
+		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
+		InputModalities:  []string{"audio"},
+		OutputModalities: []string{"transcription"},
+		Pricing:          free,
+	}}
+	return store
+}
+
+// Morph answers a subtitle file with no usage and bills the audio all the same, so the gateway
+// would charge nothing for it. Refused as the client's 400 wherever the field sits in the form,
+// and a format that is metered, or a vendor nobody measured, goes through as sent.
+func TestASubtitleAnswerIsRefusedAtAVendorThatReportsNoUsageForIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, vendor string
+		form         []string
+		want         int
+	}{
+		{"srt before the file", "morph", []string{"model", "morph/transcribe", "response_format", "srt", "@file", "RIFF"}, 400},
+		{"vtt after the file", "morph", []string{"model", "morph/transcribe", "@file", "RIFF", "response_format", "vtt"}, 400},
+		{"in capitals", "morph", []string{"model", "morph/transcribe", "response_format", "SRT", "@file", "RIFF"}, 400},
+		{"text is still sent", "morph", []string{"model", "morph/transcribe", "response_format", "text", "@file", "RIFF"}, 200},
+		{"another vendor", "openai", []string{"model", "morph/transcribe", "response_format", "srt", "@file", "RIFF"}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent string
+			vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(1 << 20); err == nil {
+					sent = r.FormValue("response_format")
+				}
+			}))
+			t.Cleanup(vendor.Close)
+			store := vendorTranscriptionStore(vendor.URL)
+			store.Routes["morph/transcribe"][0].Vendor = tc.vendor
+			handler := buildHandler(t, store, config.Config{}, 0)
+
+			format := tc.form[slices.Index(tc.form, "response_format")+1]
+			body, contentType := multipartForm(t, tc.form...)
+			r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+			r.Header.Set("Content-Type", contentType)
+			r.Header.Set("Authorization", "Bearer "+secret)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, body = %s, want %d", w.Code, w.Body, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				if sent != format {
+					t.Errorf("the vendor was sent response_format %q, want %q as the client sent it", sent, format)
+				}
+				return
+			}
+			if !strings.Contains(w.Body.String(), "response_format "+format+" is not supported") {
+				t.Errorf("body = %s, want it to name the format", w.Body)
+			}
+			if sent != "" {
+				t.Errorf("the vendor read a whole form asking for %q", sent)
+			}
+			if stats := store.KeyStats["k-morph-1"]; stats.Requests != 0 {
+				t.Errorf("the vendor's key was counted for a format the gateway refused: %+v", stats)
+			}
+			if usage := store.UsageOf("abc123"); len(usage) != 0 {
+				t.Errorf("usage = %v, want none for a request nobody served", usage)
+			}
+		})
+	}
+}
+
+// The rewrite reads the whole form, so it is the gateway that finds one broken past its model. That
+// is the client's to fix: their 400, not a 502 that reads as the vendor failing, and not an attempt
+// held against the vendor's key.
+func TestAFormAVendorRouteCannotRewriteIsTheClientsToFix(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	t.Cleanup(vendor.Close)
+	store := vendorTranscriptionStore(vendor.URL)
+	handler := buildHandler(t, store, config.Config{}, 0)
+
+	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload")
+	// Without its closing boundary: sound HTTP, a form that does not end.
+	body = body[:bytes.LastIndex(body, []byte("\r\n--"))]
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "could not read request body") {
+		t.Errorf("status = %d, body = %s, want our 400 for an unreadable body", w.Code, w.Body)
+	}
+	if stats := store.KeyStats["k-morph-1"]; stats.Requests != 0 {
+		t.Errorf("the vendor's key was counted for the client's form: %+v", stats)
+	}
+	if usage := store.UsageOf("abc123"); len(usage) != 0 {
+		t.Errorf("usage = %v, want none for a request nobody served", usage)
 	}
 }

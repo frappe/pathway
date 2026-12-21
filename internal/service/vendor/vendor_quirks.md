@@ -601,3 +601,35 @@ output it made after the last chunk that reached the gateway.
 What Morph bills is its account usage, `GET https://api.morphllm.com/api/v1/account/usage`, by
 day and model, read before and after. A request that finishes is billed there as the gateway
 counts it, to the token (22 requests, both shapes, plain and streamed, the same day).
+
+## 14. An answer format that carries no usage
+
+**What the vendor does.** Morph answers a transcription in the format the form's `response_format`
+asks for. `json` carries `usage` (`{"type": "duration", "seconds": 33.623}`), `verbose_json` a
+top-level `duration`, and a stream ends on `transcript.text.done` with its usage in tokens. `text`,
+`srt` and `vtt` are the words or the subtitle file and nothing else: no usage in the body, none in a
+header. Morph bills the audio all the same: one upload of each raised its own usage report by 421
+input tokens, what the same 33.6 s clip costs as `json` (2026-12-21).
+
+**What the gateway does.** Not a rewrite: an upload asking Morph for `srt` or `vtt` is refused, the
+client's **400**, since the answer would leave nothing to charge on. Not a quirk a row switches off:
+the reason is ours, so it is the type's `RefusedFormats`, read where a vendor route's form is
+re-encoded for its `model`, wherever in the form the field sits. Nothing is held against Morph or
+its key.
+
+The caller sends, on `/openai/v1/audio/transcriptions`:
+
+```
+model=morph/transcribe  response_format=srt  file=@clip.wav
+```
+
+The caller gets:
+
+```json
+{"error": {"message": "response_format srt is not supported for this model: ask for json, verbose_json or text", "type": "invalid_request_error"}}
+```
+
+**For now.** `text` is still sent and is charged nothing. Two ways to serve all three and charge
+for them, neither built: ask Morph for JSON and answer in the format the caller asked for (`text` is
+the `text` field as it is, byte for byte on one clip; a subtitle file is built from
+`verbose_json`'s segments), or measure the clip's length off the upload.
