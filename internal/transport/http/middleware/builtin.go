@@ -676,17 +676,20 @@ func isUpgrade(r *http.Request) bool {
 }
 
 func denyUnreadableBody(w http.ResponseWriter, r *http.Request, err error) {
+	deny(w, r, unreadableBody(err))
+}
+
+// unreadableBody is the refusal for a body that could not be read, by what stopped the read.
+func unreadableBody(err error) domain.Denial {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
-		return
+		return domain.Deny(http.StatusRequestEntityTooLarge, "request body too large")
 	}
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		deny(w, r, domain.Deny(http.StatusRequestTimeout, "request body not received in time"))
-		return
+		return domain.Deny(http.StatusRequestTimeout, "request body not received in time")
 	}
-	deny(w, r, domain.Deny(http.StatusBadRequest, "could not read request body"))
+	return domain.Deny(http.StatusBadRequest, "could not read request body")
 }
 
 // applySessionHeader lets an explicit header beat the body's `user`, which is a best-effort hint.

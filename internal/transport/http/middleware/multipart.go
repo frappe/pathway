@@ -244,27 +244,34 @@ func (m *multipartModelRewriter) Close() error {
 	return m.closeOrig()
 }
 
+// pump ends the pipe on what stopped the rewrite. Whatever did was in the client's form, so the
+// hop is handed a refusal of the body: the client's to hear of, not a failure of the upstream.
 func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
 	defer m.closeOrig()
+	err := m.rewrite(pw)
+	if err != nil {
+		err = unreadableBody(err)
+	}
+	_ = pw.CloseWithError(err)
+}
+
+func (m *multipartModelRewriter) rewrite(pw *io.PipeWriter) error {
 	mr := multipart.NewReader(m.orig, m.boundary)
 	mw := multipart.NewWriter(pw)
 	if err := mw.SetBoundary(m.boundary); err != nil {
-		_ = pw.CloseWithError(err)
-		return
+		return err
 	}
 	for {
 		part, err := mr.NextPart()
 		if err == io.EOF {
-			break
+			return mw.Close()
 		}
 		if err != nil {
-			_ = pw.CloseWithError(err)
-			return
+			return err
 		}
 		dst, err := mw.CreatePart(part.Header)
 		if err != nil {
-			_ = pw.CloseWithError(err)
-			return
+			return err
 		}
 		if part.FileName() == "" && part.FormName() == modelField {
 			_, err = io.WriteString(dst, m.upstreamModel)
@@ -272,10 +279,8 @@ func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
 			_, err = io.Copy(dst, part)
 		}
 		if err != nil {
-			_ = pw.CloseWithError(err)
-			return
+			return err
 		}
 		_ = part.Close()
 	}
-	_ = pw.CloseWithError(mw.Close())
 }

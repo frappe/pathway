@@ -349,23 +349,7 @@ func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
 	}))
 	t.Cleanup(vendor.Close)
 
-	store := memory.New()
-	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
-		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
-	}
-	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe")}
-	store.Routes["morph/transcribe"] = []domain.Route{{
-		EngineURL:        vendor.URL,
-		Healthy:          true,
-		Kind:             "provider",
-		Vendor:           "morph",
-		Dialect:          domain.DialectOpenAI,
-		UpstreamModel:    "morph-transcribe",
-		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
-		InputModalities:  []string{"audio"},
-		OutputModalities: []string{"transcription"},
-		Pricing:          free,
-	}}
+	store := vendorTranscriptionStore(vendor.URL)
 	handler := buildHandler(t, store, config.Config{}, 0)
 
 	// Include a duplicate `model` part after the file to confirm every model field is rewritten.
@@ -384,5 +368,58 @@ func TestAProviderMultipartTranscriptionRewritesModelAndMeters(t *testing.T) {
 	}
 	if got := store.UsageOf("abc123")["audio_seconds"]; got != 6 {
 		t.Errorf("audio_seconds = %d, want 6 (ceil of 5.2)", got)
+	}
+}
+
+// vendorTranscriptionStore grants the test key one vendor transcription model, sold under its own id.
+func vendorTranscriptionStore(vendorURL string) *memory.Store {
+	store := memory.New()
+	store.Keys[domain.SHA256Hex(secret)] = domain.KeyRecord{
+		Status: "active", Team: "test-team", KeyPrefix: "abc123", Groups: domain.ModelSet("acme"), Budget: 1_000_000_000_000,
+	}
+	store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("morph/transcribe")}
+	store.Routes["morph/transcribe"] = []domain.Route{{
+		EngineURL:        vendorURL,
+		Healthy:          true,
+		Kind:             "provider",
+		Vendor:           "morph",
+		Dialect:          domain.DialectOpenAI,
+		UpstreamModel:    "morph-transcribe",
+		Credentials:      []domain.Credential{{ID: "k-morph-1", Secret: "morph-secret"}},
+		InputModalities:  []string{"audio"},
+		OutputModalities: []string{"transcription"},
+		Pricing:          free,
+	}}
+	return store
+}
+
+// The rewrite reads the whole form, so it is the gateway that finds one broken past its model. That
+// is the client's to fix: their 400, not a 502 that reads as the vendor failing, and not an attempt
+// held against the vendor's key.
+func TestAFormAVendorRouteCannotRewriteIsTheClientsToFix(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	t.Cleanup(vendor.Close)
+	store := vendorTranscriptionStore(vendor.URL)
+	handler := buildHandler(t, store, config.Config{}, 0)
+
+	body, contentType := multipartForm(t, "model", "morph/transcribe", "@file", "RIFFfake-wav-payload")
+	// Without its closing boundary: sound HTTP, a form that does not end.
+	body = body[:bytes.LastIndex(body, []byte("\r\n--"))]
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "could not read request body") {
+		t.Errorf("status = %d, body = %s, want our 400 for an unreadable body", w.Code, w.Body)
+	}
+	if stats := store.KeyStats["k-morph-1"]; stats.Requests != 0 {
+		t.Errorf("the vendor's key was counted for the client's form: %+v", stats)
+	}
+	if usage := store.UsageOf("abc123"); len(usage) != 0 {
+		t.Errorf("usage = %v, want none for a request nobody served", usage)
 	}
 }
