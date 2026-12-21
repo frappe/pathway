@@ -86,8 +86,29 @@ and `/v1/realtime` is not a path any output claims, so any model may serve it. T
 
 `ModifyResponse` deliberately skips the usage tee on a `101`: ReverseProxy needs that body to stay an
 `io.ReadWriteCloser` to write back to the engine, and wrapping it read-only fails the handshake
-outright. Each `101` body is tracked by the proxy (forwarding `CloseWrite` and closing on expiry or
-drain).
+outright. Each `101` is tracked by the proxy as a session (`proxy/realtime.go`), which forwards
+`CloseWrite` and holds both sides: the upstream's, and the client's once it is hijacked. The cap and
+a drain close both, because closing the upstream alone leaves the handler blocked on a client that
+stopped reading, its slot held and nothing metered.
+
+A client that stops reading is not left to the cap. What the upstream sends is the client's to take,
+and one that takes nothing of it for `upstream_read_timeout` is let go like a client that stopped
+reading any other response: both sides closed, `cut=client_left`, the session metered up to then.
+The clock runs only while there are bytes waiting on the client, so a session nobody is speaking
+into is never cut by it, and neither is a slow client that keeps taking.
+
+However it ends, the client sees the connection close, with no WebSocket close frame — the gateway
+reads no frames and writes none — and the access line says who ended it: `reason` is `realtime
+session reached realtime_max_duration`, `gateway draining` or `client stopped reading the realtime
+session`, blank when either side hung up.
+
+**Billed on the clock, not on what the vendor counted.** A session's `audio_seconds` are the seconds
+it stayed connected. A socket left open and silent is billed like one that spoke, and a vendor that
+bills the audio it heard, or tokens, charges us something other than what we charged. Billing what
+the vendor reports instead means reading the session: taking each frame apart for its usage events,
+turn by turn, and writing frames of our own. That is a gateway that terminates the WebSocket, not
+this tunnel — a different hop, not a patch on this one. Worth considering only once a vendor's bill
+and our seconds are seen to drift apart, which is Grove's vendor reconciliation to show.
 
 ## The payload log
 

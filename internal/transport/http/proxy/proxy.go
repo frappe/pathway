@@ -131,7 +131,7 @@ type Proxy struct {
 	transports map[string]http.RoundTripper
 
 	rtMu     sync.Mutex
-	rt       map[*deadlineRWC]struct{}
+	rt       map[*realtimeSession]struct{}
 	rtClosed bool
 	rtWG     sync.WaitGroup
 }
@@ -141,7 +141,7 @@ func New(opts Options, log *slog.Logger) *Proxy {
 		opts:       opts.withDefaults(),
 		log:        log,
 		transports: map[string]http.RoundTripper{},
-		rt:         map[*deadlineRWC]struct{}{},
+		rt:         map[*realtimeSession]struct{}{},
 	}
 }
 
@@ -180,12 +180,16 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 	outcome.Hop = events
 
 	var tee *usageTee
+	var session *realtimeSession
 	defer func() {
 		events.mark(hopDone)
 		if tee != nil {
 			outcome.Usage = tee.Usage()
 			outcome.UsageStart = tee.UsageStart()
 			outcome.ServedModel = tee.Model()
+		}
+		if session != nil {
+			outcome.Reason = cmp.Or(session.endedBy(), outcome.Reason)
 		}
 		outcome.Cut = cutBy(hop, r.Context(), tee)
 		// A hop that did not finish is classed by who ended it, whatever its headers said.
@@ -240,10 +244,10 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 			// the handshake — and a hijacked stream has no usage frame to scrape anyway.
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				outcome.UpgradedAt = time.Now()
-				if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
-					resp.Body = p.trackRealtime(rwc, p.realtimeMaxDuration())
-				} else if p.realtimeMaxDuration() > 0 {
-					p.log.Warn("realtime upgrade body is not ReadWriteCloser; cap skipped", "rid", rid)
+				// Anything else is no upgrade ReverseProxy will go through with.
+				if upstreamSide, ok := resp.Body.(io.ReadWriteCloser); ok {
+					session = p.trackRealtime(upstreamSide, cancel)
+					resp.Body = session
 				}
 				return nil
 			}
@@ -312,6 +316,14 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 		},
 	}
 
+	// An upgrade's client side is taken as ReverseProxy hijacks it, so its session can end both.
+	if r.Header.Get("Upgrade") != "" {
+		w = clientSide{ResponseWriter: w, taken: func(client net.Conn) {
+			if session != nil {
+				session.attach(client)
+			}
+		}}
+	}
 	// ReverseProxy clones the outbound request off this context and composes its own trace with
 	// the one already there, so the hop's events are reported without touching Rewrite.
 	reverse.ServeHTTP(w, r.WithContext(httptrace.WithClientTrace(hop, events.trace())))
@@ -357,87 +369,6 @@ func (p *Proxy) readTimeout() time.Duration {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.opts.ReadTimeout
-}
-
-func (p *Proxy) realtimeMaxDuration() time.Duration {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.opts.RealtimeMaxDuration
-}
-
-func (p *Proxy) RealtimeWG() *sync.WaitGroup { return &p.rtWG }
-
-func (p *Proxy) trackRealtime(rwc io.ReadWriteCloser, d time.Duration) *deadlineRWC {
-	w := &deadlineRWC{ReadWriteCloser: rwc}
-	w.onClose = func() {
-		p.rtMu.Lock()
-		delete(p.rt, w)
-		p.rtMu.Unlock()
-	}
-	p.rtMu.Lock()
-	if p.rtClosed {
-		p.rtMu.Unlock()
-		_ = w.Close()
-		return w
-	}
-	p.rt[w] = struct{}{}
-	p.rtMu.Unlock()
-	if d > 0 {
-		w.mu.Lock()
-		if !w.closed {
-			w.timer = time.AfterFunc(d, func() { _ = w.Close() })
-		}
-		w.mu.Unlock()
-	}
-	return w
-}
-
-func (p *Proxy) CloseRealtime() {
-	p.rtMu.Lock()
-	p.rtClosed = true
-	active := make([]*deadlineRWC, 0, len(p.rt))
-	for w := range p.rt {
-		active = append(active, w)
-	}
-	p.rtMu.Unlock()
-	for _, w := range active {
-		_ = w.Close()
-	}
-	p.rtWG.Wait()
-}
-
-type deadlineRWC struct {
-	io.ReadWriteCloser
-	mu      sync.Mutex
-	timer   *time.Timer
-	onClose func()
-	closed  bool
-}
-
-func (w *deadlineRWC) CloseWrite() error {
-	if cw, ok := w.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return errors.ErrUnsupported
-}
-
-func (w *deadlineRWC) Close() error {
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return nil
-	}
-	w.closed = true
-	if w.timer != nil {
-		w.timer.Stop()
-	}
-	onClose := w.onClose
-	w.mu.Unlock()
-	err := w.ReadWriteCloser.Close()
-	if onClose != nil {
-		onClose()
-	}
-	return err
 }
 
 func (p *Proxy) streamTimeline() bool {
