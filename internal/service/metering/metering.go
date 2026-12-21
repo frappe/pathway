@@ -127,7 +127,7 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 	u, ok := domain.ParseSplitUsage([]byte(rep.UsageStart), []byte(rep.Usage))
 	if !ok {
 		if rep.UpstreamStatus == "101" && rep.Duration > 0 {
-			bump("audio_seconds", max(1, int64(math.Ceil(rep.Duration.Seconds()))))
+			bump("audio_seconds", int64(math.Ceil(rep.Duration.Seconds())))
 		}
 		return fields, true
 	}
