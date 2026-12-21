@@ -2,7 +2,10 @@ package http
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -392,6 +395,100 @@ func vendorTranscriptionStore(vendorURL string) *memory.Store {
 		Pricing:          free,
 	}}
 	return store
+}
+
+// The SDKs lead a form with `model`, which is where the gateway stops reading to route. A vendor
+// route walks the form whole on its way up, so the payload line still has every field and the
+// file's stand-in, the model as the client named it, and a long field is cut in the line alone.
+func TestAVendorUploadIsLoggedWithTheFieldsAfterItsModel(t *testing.T) {
+	long := strings.Repeat("p", 6<<10)
+	var sentModel string
+	var sentPrompt int
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err == nil {
+			sentModel, sentPrompt = r.FormValue("model"), len(r.FormValue("prompt"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi","usage":{"type":"duration","seconds":1}}`)
+	}))
+	t.Cleanup(vendor.Close)
+	store := vendorTranscriptionStore(vendor.URL)
+	key := store.Keys[domain.SHA256Hex(secret)]
+	key.LogPayloads = true
+	store.Keys[domain.SHA256Hex(secret)] = key
+	var payload bytes.Buffer
+	handler := buildHandler(t, store, config.Config{}, 0, func(s *Services) {
+		s.Payload = slog.New(slog.NewJSONHandler(&payload, nil))
+	})
+
+	body, contentType := multipartForm(t,
+		"model", "morph/transcribe", "response_format", "verbose_json", "language", "en", "@file", "RIFF", "prompt", long)
+	r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK || sentModel != "morph-transcribe" || sentPrompt != len(long) {
+		t.Fatalf("status %d, vendor got model %q and a %d-byte prompt, want the whole %d", w.Code, sentModel, sentPrompt, len(long))
+	}
+	var form map[string]string
+	if err := json.Unmarshal([]byte(jsonLine(t, &payload)["prompt"].(string)), &form); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"model": "morph/transcribe", "response_format": "verbose_json", "language": "en",
+		"file": "[file sample.wav application/octet-stream]", "prompt": long[:4<<10],
+	}
+	if !maps.Equal(form, want) {
+		t.Errorf("logged form = %.300v, want every field with the prompt cut at 4 KiB", form)
+	}
+}
+
+// How an upload asked to be answered decides what it is billed by, so the access line has it for
+// every team, opted into the payload log or not: the settings its form set and no others, and
+// nothing of the kind on an upload that set none or a request that is not an upload.
+func TestAnUploadsAccessLineCarriesItsSettings(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi","usage":{"type":"duration","seconds":1}}`)
+	}))
+	t.Cleanup(vendor.Close)
+	var access bytes.Buffer
+	handler := buildHandler(t, vendorTranscriptionStore(vendor.URL), config.Config{}, 0, func(s *Services) {
+		s.Access = slog.New(slog.NewJSONHandler(&access, nil))
+	})
+	upload := func(fields ...string) map[string]any {
+		access.Reset()
+		body, contentType := multipartForm(t, fields...)
+		r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		r.Header.Set("Authorization", "Bearer "+secret)
+		handler.ServeHTTP(httptest.NewRecorder(), r)
+		form, _ := accessLines(t, &access)[0]["form"].(map[string]any)
+		return form
+	}
+
+	asked := upload("model", "morph/transcribe", "@file", "RIFF", "stream", "true", "response_format", "text",
+		"prompt", "a name the line must not hold")
+	if want := map[string]any{"response_format": "text", "stream": "true"}; !maps.Equal(asked, want) {
+		t.Errorf("form = %v, want %v", asked, want)
+	}
+	long := upload("model", "morph/transcribe", "@file", "RIFF", "language", strings.Repeat("x", 100))
+	if want := map[string]any{"language": strings.Repeat("x", 32)}; !maps.Equal(long, want) {
+		t.Errorf("form = %v, want %v", long, want)
+	}
+	if bare := upload("model", "morph/transcribe", "@file", "RIFF"); bare != nil {
+		t.Errorf("an upload that set nothing has form = %v", bare)
+	}
+
+	f := newFixture(t, jsonEngine(`{`+usageObject+`}`))
+	chat := captureAccess(t, f)
+	f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[]}`)
+	if line := accessLines(t, chat)[0]; line["form"] != nil {
+		t.Errorf("a chat request's line has form = %v", line["form"])
+	}
 }
 
 // Morph answers a subtitle file with no usage and bills the audio all the same, so the gateway

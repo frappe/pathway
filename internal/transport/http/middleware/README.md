@@ -151,8 +151,9 @@ What is kept:
   base64 with `output_encoding: "base64"` up to 256 KiB, else `[media audio/mpeg 2097152 bytes]`;
   the recorder stops holding it at the limit. The client gets every byte either way.
 - **An upload** (transcription) is its form fields as a JSON object, each file a stand-in —
-  `"file": "[file talk.mp3 audio/mpeg]"` — never the file. Only parts before `model` are seen,
-  since the rest streams to the upstream unread; `prompt_bytes` is the whole form's
+  `"file": "[file talk.mp3 audio/mpeg]"` — never the file. On a vendor route every part is there,
+  whatever its place in the form: the form is walked whole on its way up, for its `model`. On a
+  route to our own engine only the parts up to `model` are, since the rest streams up unread; `prompt_bytes` is the whole form's
   `Content-Length`, `-1` when chunked.
 - **Realtime sessions are not logged**: once the connection is hijacked nothing passes the
   recorder.
@@ -201,6 +202,11 @@ the model that served instead, `-` when the one asked for did. `served_model` is
 upstream answered under when that is not the one the client knows the serving model by — a dated
 snapshot, a vendor's own spelling of an alias — read off its usage line; `-` when it is the same,
 or the answer named none.
+An upload's line also carries `form`, holding whichever of `response_format`, `stream` and
+`language` its form set, each cut at 32 bytes; one left out is not there, and with none set there
+is no `form` at all. They are how an upload is answered and billed, so every team's line has them;
+what else the form held is the payload log's. On a route to our own engine a field after `model`
+is missing whether sent or not, since that form is not walked.
 
 What the vendor said of the hop in its own headers is on the line too, and nowhere else — the
 proxy strips every upstream header a client has no use for before the response goes on.
