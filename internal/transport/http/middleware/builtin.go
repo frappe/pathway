@@ -91,7 +91,7 @@ func newAccessLog(deps Deps) (Middleware, error) {
 			// that cannot be reconciled against the bill.
 			defer func() {
 				attrs := []slog.Attr{
-					slog.String("remote", clientIP(r)),
+					slog.String("remote", ClientIP(r)),
 					slog.String("method", r.Method),
 					slog.String("path", r.URL.Path),
 					slog.Int("status", recorder.status),
@@ -133,7 +133,7 @@ func newAccessLog(deps Deps) (Middleware, error) {
 			}()
 
 			if metaErr != nil {
-				deny(recorder, r, domain.Deny(http.StatusBadRequest, "X-Grove-Metadata: "+metaErr.Error()))
+				Deny(recorder, r, domain.Deny(http.StatusBadRequest, "X-Grove-Metadata: "+metaErr.Error()))
 				return
 			}
 			next.ServeHTTP(recorder, r)
@@ -202,7 +202,7 @@ func newAuth(deps Deps) (Middleware, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, err := deps.Admission.Identify(r.Context(), Credential(r))
 			if err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			From(r).Identity = identity
@@ -211,19 +211,23 @@ func newAuth(deps Deps) (Middleware, error) {
 	}, nil
 }
 
-// quota honours the geography pin, the credit flag the control plane pushed, and the cap this
-// box counts against — all read off the key record, before the body is. The rate limits are per
-// model, so they wait for the body: modelaccess counts them.
+// quota honours the geography pin, the team's allowed addresses, the credit flag the control plane
+// pushed, and the cap this box counts against — all read off the key record, before the body is.
+// The rate limits are per model, so they wait for the body: modelaccess counts them.
 func newQuota(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity := From(r).Identity
 			if err := domain.GeographyDenial(identity.Key, deps.Geography); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
+				return
+			}
+			if err := domain.AddressDenial(identity.Key, ClientIP(r)); err != nil {
+				Deny(w, r, err)
 				return
 			}
 			if err := domain.ExhaustedDenial(identity.Key); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -284,7 +288,7 @@ func newBody(deps Deps) (Middleware, error) {
 			// rather than re-encoding a form as JSON.
 			if boundary := multipartBoundary(r); boundary != "" {
 				if r.ContentLength > maxBytes {
-					deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
+					Deny(w, r, domain.Deny(http.StatusRequestEntityTooLarge, "request body too large"))
 					return
 				}
 				model, session, form, err := readMultipart(w, r, boundary, maxBytes, deps.Log.With("rid", state.RequestID))
@@ -312,14 +316,14 @@ func newBody(deps Deps) (Middleware, error) {
 			state.Raw = raw
 			var decoded transform.Body
 			if len(raw) > 0 && sonic.Unmarshal(raw, &decoded) != nil {
-				deny(w, r, domain.Deny(http.StatusBadRequest, "request body is not a JSON object"))
+				Deny(w, r, domain.Deny(http.StatusBadRequest, "request body is not a JSON object"))
 				return
 			}
 			state.Body = decoded
 			state.Model = stringField(decoded, "model")
 			state.Session = stringField(decoded, "user")
 			if state.Fallbacks, err = fallbackModels(decoded); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			applySessionHeader(r, state)
@@ -334,7 +338,7 @@ func newBody(deps Deps) (Middleware, error) {
 // the grant check's 403 for a model called "" would send the caller looking at their access.
 func serveNamed(next http.Handler, w http.ResponseWriter, r *http.Request, state *State) {
 	if state.Model == "" {
-		deny(w, r, domain.Deny(http.StatusBadRequest, "request names no model"))
+		Deny(w, r, domain.Deny(http.StatusBadRequest, "request names no model"))
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -349,7 +353,7 @@ func newModelAccess(deps Deps) (Middleware, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)
 			if err := deps.Admission.Authorize(state.Identity, state.Model); err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			if err := deps.Admission.Admit(r.Context(), state.Identity, state.Model); err != nil {
@@ -357,7 +361,7 @@ func newModelAccess(deps Deps) (Middleware, error) {
 				// and refused by it (MaxFallbacks store calls). Tell the two apart here if that costs.
 				var denial domain.Denial
 				if len(state.Fallbacks) == 0 || !errors.As(err, &denial) || denial.Status != http.StatusTooManyRequests {
-					deny(w, r, err)
+					Deny(w, r, err)
 					return
 				}
 				state.OverLimit = err
@@ -392,7 +396,7 @@ func newRoute(deps Deps) (Middleware, error) {
 				}
 			}
 			if err != nil {
-				deny(w, r, err)
+				Deny(w, r, err)
 				return
 			}
 			state.Decision = decision
@@ -497,7 +501,7 @@ func newTransform(deps Deps) (Middleware, error) {
 			}, state.Body)
 			if err != nil {
 				deps.Log.Error("request transform failed", "rid", state.RequestID, "path", r.URL.Path, "err", err)
-				deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
+				Deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
 				return
 			}
 			// Per attempt: a fallback to another vendor is not what the first one was sent.
@@ -508,7 +512,7 @@ func newTransform(deps Deps) (Middleware, error) {
 			if changed {
 				encoded, err := sonic.Marshal(state.Body)
 				if err != nil {
-					deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
+					Deny(w, r, domain.Deny(http.StatusInternalServerError, "gateway error"))
 					return
 				}
 				restoreBody(r, encoded)
@@ -553,8 +557,8 @@ func newUpstreamAuth(deps Deps) (Middleware, error) {
 			// This is the edge, so a client-sent forwarding header is a claim, not a fact.
 			// Overwritten rather than appended: the appending form leaves the caller's entries in
 			// front of ours.
-			r.Header.Set("X-Forwarded-For", clientIP(r))
-			r.Header.Set("X-Real-IP", clientIP(r))
+			r.Header.Set("X-Forwarded-For", ClientIP(r))
+			r.Header.Set("X-Real-IP", ClientIP(r))
 			if state.Decision.Route.IsProvider() {
 				vendorAuth(r, state)
 			} else {
@@ -639,7 +643,8 @@ func failIngress(w http.ResponseWriter, r *http.Request, status int, reason stri
 	})
 }
 
-func deny(w http.ResponseWriter, r *http.Request, err error) {
+// Deny answers a refusal and leaves its status and reason on the access line.
+func Deny(w http.ResponseWriter, r *http.Request, err error) {
 	var denial domain.Denial
 	if errors.As(err, &denial) {
 		state := From(r)
@@ -676,7 +681,7 @@ func isUpgrade(r *http.Request) bool {
 }
 
 func denyUnreadableBody(w http.ResponseWriter, r *http.Request, err error) {
-	deny(w, r, unreadableBody(err))
+	Deny(w, r, unreadableBody(err))
 }
 
 // unreadableBody is the refusal for a body that could not be read, by what stopped the read.

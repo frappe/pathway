@@ -143,6 +143,44 @@ func TestGeographyDenial(t *testing.T) {
 	}
 }
 
+// A team with no list is open; one with a list admits only what falls in it, and an address that
+// does not read falls in nothing.
+func TestAddressDenial(t *testing.T) {
+	cases := []struct {
+		name, allowed, from string
+		want                bool
+	}{
+		{"no list", "", "203.0.113.7", false},
+		{"the address itself", "203.0.113.7/32", "203.0.113.7", false},
+		{"inside a range", "198.51.100.0/24,203.0.113.0/24", "203.0.113.200", false},
+		{"v4 as a dual-stack socket writes it", "203.0.113.0/24", "::ffff:203.0.113.7", false},
+		{"inside a v6 range", "2001:db8::/32", "2001:db8::1", false},
+		{"outside", "203.0.113.0/24", "203.0.114.1", true},
+		{"v6 against a v4 list", "0.0.0.0/0", "2001:db8::1", true},
+		{"unreadable", "0.0.0.0/0", "@", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			allowed, err := ParseAllowedIPs(tc.allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = AddressDenial(KeyRecord{}.Under(TeamRecord{AllowedIPs: allowed}), tc.from)
+			if (err != nil) != tc.want {
+				t.Fatalf("denial = %v, want refused %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseAllowedIPsRefusesWhatItCannotRead(t *testing.T) {
+	for _, list := range []string{"203.0.113.7", "203.0.113.0/33", "203.0.113.0/24,office"} {
+		if allowed, err := ParseAllowedIPs(list); err == nil {
+			t.Errorf("ParseAllowedIPs(%q) = %v, want an error", list, allowed)
+		}
+	}
+}
+
 // The team's record decides what was the team's on the key — the verdicts, the flags and the cap
 // message — and its limits stand in only where the key names none of its own. The cap and its
 // window stay the key's.

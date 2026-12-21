@@ -141,8 +141,8 @@ func keyRecord(h map[string]string, now time.Time) (domain.KeyRecord, error) {
 	}, nil
 }
 
-// teamRecord reads a team as HGETALL answered it. A limit that does not read was written by a
-// newer binary, and is refused the way a key's is.
+// teamRecord reads a team as HGETALL answered it. A limit or an address range that does not read was
+// written by a newer binary, and is refused the way a key's limit is.
 func teamRecord(h map[string]string) (domain.TeamRecord, error) {
 	limits, err := domain.ParseLimits(h["limits"])
 	if err != nil {
@@ -152,12 +152,17 @@ func teamRecord(h map[string]string) (domain.TeamRecord, error) {
 	if err != nil {
 		return domain.TeamRecord{}, err
 	}
+	allowedIPs, err := domain.ParseAllowedIPs(h["allowed_ips"])
+	if err != nil {
+		return domain.TeamRecord{}, err
+	}
 	return domain.TeamRecord{
 		Limited:     strings.TrimSpace(h["limited"]) == "1",
 		LogPayloads: strings.TrimSpace(h["log_payloads"]) == "1",
 		Limits:      limits,
 		KeyLimits:   keyLimits,
 		CapMessage:  h["cap_message"],
+		AllowedIPs:  allowedIPs,
 	}, nil
 }
 
@@ -169,6 +174,7 @@ func writeTeam(ctx context.Context, p redis.Pipeliner, rec repository.TeamUpsert
 		"limits":       rec.Limits,     // always written: blank is what clears a removed limit
 		"key_limits":   rec.KeyLimits,  // always written: blank is what clears the per-key rows
 		"cap_message":  rec.CapMessage, // always written: blank is what clears a dropped message
+		"allowed_ips":  rec.AllowedIPs, // always written: blank is what opens the team to anywhere again
 	})
 }
 

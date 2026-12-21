@@ -184,7 +184,7 @@ func (s *Server) surface(prefix, dialect string, serves func(string) bool, next 
 		r = r.WithContext(respond.WithDialect(r.Context(), dialect))
 		if !serves(strings.TrimPrefix(r.URL.Path, prefix)) {
 			if _, ok := s.identifyCaller(w, r); ok {
-				respond.ErrorFor(w, r, http.StatusNotFound, "no such path under "+prefix+"; Anthropic clients use /anthropic/v1/messages")
+				middleware.Deny(w, r, domain.Deny(http.StatusNotFound, "no such path under "+prefix+"; Anthropic clients use /anthropic/v1/messages"))
 			}
 			return
 		}

@@ -25,9 +25,9 @@ func statusText(status int) string {
 	return strconv.Itoa(status)
 }
 
-// clientIP is the peer's address. Deliberately not X-Forwarded-For: this is the edge, so a
+// ClientIP is the peer's address. Deliberately not X-Forwarded-For: this is the edge, so a
 // forwarding header is a claim by whoever connected, not a fact.
-func clientIP(r *http.Request) string {
+func ClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

@@ -243,6 +243,7 @@ type TeamUpsert struct {
 	Limits      string // comma list of metric:window:value[:model] — the team's, counted under the team
 	KeyLimits   string // same shape, counted under each of the team's keys that has none of its own
 	CapMessage  string // the 402 text once one of its keys' caps is spent; blank = the default
+	AllowedIPs  string // comma list of CIDR ranges its keys may be used from; blank = anywhere
 }
 
 // ErrUnnamedAccrual refuses an accrual with no ID: without one it would share its landed-once
