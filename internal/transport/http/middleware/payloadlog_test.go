@@ -220,7 +220,7 @@ func TestABinaryResponseIsBase64OrAPlaceholder(t *testing.T) {
 func TestAnUploadIsLoggedAsItsFormFields(t *testing.T) {
 	form := map[string]string{"model": "whisper", "language": "en", "file": "[file talk.mp3 audio/mpeg]"}
 	r := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", strings.NewReader(strings.Repeat("x", 4096)))
-	line, _ := payloadLine(t, func(s *State) { s.Form = form }, r,
+	line, _ := payloadLine(t, func(s *State) { s.Form = &formFields{values: form} }, r,
 		func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"text":"hello there"}`) })
 
 	var prompt map[string]string

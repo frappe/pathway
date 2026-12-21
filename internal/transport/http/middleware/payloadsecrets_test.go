@@ -144,7 +144,9 @@ func TestThePayloadLineCarriesNoSecrets(t *testing.T) {
 
 	t.Run("upload", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", nil)
-		line, _ := payloadLine(t, func(s *State) { s.Form = map[string]string{"model": "whisper", "prompt": "token " + ghp} }, req,
+		line, _ := payloadLine(t, func(s *State) {
+			s.Form = &formFields{values: map[string]string{"model": "whisper", "prompt": "token " + ghp}}
+		}, req,
 			func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"text":"hi"}`) })
 		if prompt := line["prompt"].(string); strings.Contains(prompt, ghp) {
 			t.Errorf("upload prompt = %q", prompt)

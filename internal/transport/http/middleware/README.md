@@ -151,8 +151,9 @@ What is kept:
   base64 with `output_encoding: "base64"` up to 256 KiB, else `[media audio/mpeg 2097152 bytes]`;
   the recorder stops holding it at the limit. The client gets every byte either way.
 - **An upload** (transcription) is its form fields as a JSON object, each file a stand-in —
-  `"file": "[file talk.mp3 audio/mpeg]"` — never the file. Only parts before `model` are seen,
-  since the rest streams to the upstream unread; `prompt_bytes` is the whole form's
+  `"file": "[file talk.mp3 audio/mpeg]"` — never the file. On a vendor route every part is there,
+  whatever its place in the form: the form is walked whole on its way up, for its `model`. On a
+  route to our own engine only the parts up to `model` are, since the rest streams up unread; `prompt_bytes` is the whole form's
   `Content-Length`, `-1` when chunked.
 - **Realtime sessions are not logged**: once the connection is hijacked nothing passes the
   recorder.

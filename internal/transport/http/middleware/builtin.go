@@ -298,7 +298,7 @@ func newBody(deps Deps) (Middleware, error) {
 					denyUnreadableBody(w, r, err)
 					return
 				}
-				state.Model, state.Session, state.Form = model, session, form
+				state.Model, state.Session, state.Form = model, session, &formFields{values: form}
 				applySessionHeader(r, state)
 				serveNamed(next, w, r, state)
 				return
@@ -483,7 +483,7 @@ func newTransform(deps Deps) (Middleware, error) {
 			rewriteQueryModel(r, state.Decision.Route.UpstreamModel)
 			if state.Body == nil {
 				route := state.Decision.Route
-				rewriteMultipartModel(r, route.UpstreamModel, vendor.Of(route).RefusedFormats())
+				rewriteMultipartModel(r, route.UpstreamModel, vendor.Of(route).RefusedFormats(), state.Form)
 				next.ServeHTTP(w, r)
 				return
 			}

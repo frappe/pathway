@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/bytedance/sonic"
+
 	"github.com/frappe/pathway/internal/domain"
 )
 
@@ -97,6 +99,51 @@ func (rc readCloser) Close() error {
 	return rc.origin.Close()
 }
 
+// formFields is an upload's parts by name, for the payload log: a text field's value (bounded like
+// the routing ones) and a stand-in per file, never the file. Locked: a vendor route's rewrite goes
+// on walking the form on its own goroutine while the hop reads it.
+type formFields struct {
+	mu     sync.Mutex
+	values map[string]string
+}
+
+func (f *formFields) set(name, value string) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.values[name] = value
+}
+
+func (f *formFields) MarshalJSON() ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return sonic.Marshal(f.values)
+}
+
+// fileStandIn is what the payload log says of a file part: its name and its type.
+func fileStandIn(part *multipart.Part) string {
+	return "[file " + part.FileName() + " " + or(part.Header.Get("Content-Type"), "-") + "]"
+}
+
+// fieldTap notes a text field's value as it streams upstream: whole on the wire, bounded in the note.
+type fieldTap struct {
+	part io.Reader
+	form *formFields
+	name string
+	head []byte
+}
+
+func (t *fieldTap) Read(p []byte) (int, error) {
+	n, err := t.part.Read(p)
+	t.head = append(t.head, p[:min(n, maxFieldBytes-len(t.head))]...)
+	if err == io.EOF {
+		t.form.set(t.name, strings.TrimSpace(string(t.head)))
+	}
+	return n, err
+}
+
 // multipartBoundary answers "" for anything that is not a multipart body, which is the signal to
 // take the JSON path.
 func multipartBoundary(r *http.Request) string {
@@ -111,7 +158,8 @@ func multipartBoundary(r *http.Request) string {
 // captured (including read-ahead) before the unread rest. It stops at `model`, so a form leading
 // with it captures almost nothing. No model part is refused later by the access check, as with JSON.
 // form is every part it walked, for the payload log: a text field's value (bounded like the routing
-// ones) and a stand-in for a file — never the file. Parts after `model` are not seen.
+// ones) and a stand-in for a file — never the file. Parts after `model` are not seen here; a vendor
+// route's rewrite notes them as it walks the rest.
 func readMultipart(w http.ResponseWriter, r *http.Request, boundary string, limit int64, log *slog.Logger) (model, session string, form map[string]string, err error) {
 	form = map[string]string{}
 	original := r.Body
@@ -149,7 +197,7 @@ func readMultipart(w http.ResponseWriter, r *http.Request, boundary string, limi
 		}
 		// A file is walked past and never held. The tee already has these bytes for the upstream;
 		// this only advances the reader to the next boundary.
-		form[name] = "[file " + part.FileName() + " " + or(part.Header.Get("Content-Type"), "-") + "]"
+		form[name] = fileStandIn(part)
 		_, cerr := io.Copy(io.Discard, part)
 		part.Close()
 		if cerr != nil {
@@ -184,10 +232,11 @@ func readFormValue(part *multipart.Part) (string, error) {
 
 // rewriteMultipartModel wraps a multipart body so every `model` form field is replaced with
 // upstreamModel on read, streaming all other parts (including files) without buffering them, and
-// a `response_format` among refusedFormats ends the upload as the client's 400.
+// a `response_format` among refusedFormats ends the upload as the client's 400. Each part it
+// passes is noted in form, so the payload log has the fields the routing read stopped short of.
 // The worker starts lazily on the first Read so an early return before proxying leaks nothing;
 // Close interrupts both ends so an aborted upload never strands the goroutine or spill file.
-func rewriteMultipartModel(r *http.Request, upstreamModel string, refusedFormats []string) {
+func rewriteMultipartModel(r *http.Request, upstreamModel string, refusedFormats []string, form *formFields) {
 	if upstreamModel == "" && len(refusedFormats) == 0 {
 		return
 	}
@@ -200,6 +249,7 @@ func rewriteMultipartModel(r *http.Request, upstreamModel string, refusedFormats
 		boundary:       boundary,
 		upstreamModel:  upstreamModel,
 		refusedFormats: refusedFormats,
+		form:           form,
 	}
 	r.ContentLength = -1
 	r.Header.Del("Content-Length")
@@ -210,6 +260,7 @@ type multipartModelRewriter struct {
 	boundary       string
 	upstreamModel  string
 	refusedFormats []string
+	form           *formFields
 
 	mu        sync.Mutex
 	pr        *io.PipeReader
@@ -294,24 +345,28 @@ func (m *multipartModelRewriter) rewrite(pw *io.PipeWriter) error {
 }
 
 // partBody is what goes upstream for a part: the upstream's name for a `model` field, a
-// `response_format` once it is one the vendor is sent, and any other part as it came.
+// `response_format` once it is one the vendor is sent, and any other part as it came. The form
+// keeps the client's own `model`, noted when the request was routed.
 func (m *multipartModelRewriter) partBody(part *multipart.Part) (io.Reader, error) {
+	name := part.FormName()
 	if part.FileName() != "" {
+		m.form.set(name, fileStandIn(part))
 		return part, nil
 	}
 	switch {
-	case part.FormName() == modelField && m.upstreamModel != "":
+	case name == modelField && m.upstreamModel != "":
 		return strings.NewReader(m.upstreamModel), nil
-	case part.FormName() == formatField && len(m.refusedFormats) > 0:
+	case name == formatField && len(m.refusedFormats) > 0:
 		format, err := readFormValue(part)
 		if err != nil {
 			return nil, err
 		}
+		m.form.set(name, format)
 		if slices.Contains(m.refusedFormats, strings.ToLower(format)) {
 			return nil, domain.Deny(http.StatusBadRequest,
 				"response_format "+format+" is not supported for this model: ask for json, verbose_json or text")
 		}
 		return strings.NewReader(format), nil
 	}
-	return part, nil
+	return &fieldTap{part: part, form: m.form, name: name}, nil
 }
