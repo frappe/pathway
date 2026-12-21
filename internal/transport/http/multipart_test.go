@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -391,6 +392,66 @@ func vendorTranscriptionStore(vendorURL string) *memory.Store {
 		Pricing:          free,
 	}}
 	return store
+}
+
+// Morph answers a subtitle file with no usage and bills the audio all the same, so the gateway
+// would charge nothing for it. Refused as the client's 400 wherever the field sits in the form,
+// and a format that is metered, or a vendor nobody measured, goes through as sent.
+func TestASubtitleAnswerIsRefusedAtAVendorThatReportsNoUsageForIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, vendor string
+		form         []string
+		want         int
+	}{
+		{"srt before the file", "morph", []string{"model", "morph/transcribe", "response_format", "srt", "@file", "RIFF"}, 400},
+		{"vtt after the file", "morph", []string{"model", "morph/transcribe", "@file", "RIFF", "response_format", "vtt"}, 400},
+		{"in capitals", "morph", []string{"model", "morph/transcribe", "response_format", "SRT", "@file", "RIFF"}, 400},
+		{"text is still sent", "morph", []string{"model", "morph/transcribe", "response_format", "text", "@file", "RIFF"}, 200},
+		{"another vendor", "openai", []string{"model", "morph/transcribe", "response_format", "srt", "@file", "RIFF"}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent string
+			vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(1 << 20); err == nil {
+					sent = r.FormValue("response_format")
+				}
+			}))
+			t.Cleanup(vendor.Close)
+			store := vendorTranscriptionStore(vendor.URL)
+			store.Routes["morph/transcribe"][0].Vendor = tc.vendor
+			handler := buildHandler(t, store, config.Config{}, 0)
+
+			format := tc.form[slices.Index(tc.form, "response_format")+1]
+			body, contentType := multipartForm(t, tc.form...)
+			r := httptest.NewRequest(http.MethodPost, "/openai/v1/audio/transcriptions", bytes.NewReader(body))
+			r.Header.Set("Content-Type", contentType)
+			r.Header.Set("Authorization", "Bearer "+secret)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, body = %s, want %d", w.Code, w.Body, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				if sent != format {
+					t.Errorf("the vendor was sent response_format %q, want %q as the client sent it", sent, format)
+				}
+				return
+			}
+			if !strings.Contains(w.Body.String(), "response_format "+format+" is not supported") {
+				t.Errorf("body = %s, want it to name the format", w.Body)
+			}
+			if sent != "" {
+				t.Errorf("the vendor read a whole form asking for %q", sent)
+			}
+			if stats := store.KeyStats["k-morph-1"]; stats.Requests != 0 {
+				t.Errorf("the vendor's key was counted for a format the gateway refused: %+v", stats)
+			}
+			if usage := store.UsageOf("abc123"); len(usage) != 0 {
+				t.Errorf("usage = %v, want none for a request nobody served", usage)
+			}
+		})
+	}
 }
 
 // The rewrite reads the whole form, so it is the gateway that finds one broken past its model. That

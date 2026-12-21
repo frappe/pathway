@@ -68,6 +68,20 @@ func TestEachUpstreamIsItsOwnType(t *testing.T) {
 
 // The row switches a quirk off for one model by name; every name is one the gateway lists, and a
 // name it does not know is not a quirk.
+func TestOnlyMorphRefusesAnAnswerFormat(t *testing.T) {
+	if got := For("morph").RefusedFormats(); !slices.Equal(got, []string{"srt", "vtt"}) {
+		t.Errorf("morph refuses %v, want the two subtitle formats", got)
+	}
+	for _, name := range Names() {
+		if formats := For(name).RefusedFormats(); name != "morph" && len(formats) != 0 {
+			t.Errorf("%s refuses %v, and nobody measured it answering without usage", name, formats)
+		}
+	}
+	if formats := Engine.RefusedFormats(); len(formats) != 0 {
+		t.Errorf("an engine of ours refuses %v", formats)
+	}
+}
+
 func TestARowSwitchesAQuirkOffByName(t *testing.T) {
 	req := &Request{Body: map[string]json.RawMessage{"temperature": json.RawMessage("0.2"), "tools": json.RawMessage(`[{}]`)},
 		Skip: []string{"default_sampling"}}

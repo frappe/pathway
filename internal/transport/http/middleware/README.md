@@ -62,6 +62,10 @@ Two consequences worth knowing:
   over the cap. The client gets the refusal `body` would have given — **400** `could not read
   request body`, **413**, **408** — and the hop reads `cut=client_left`: nothing is held against the
   vendor or its key. An engine is sent the form as it came and answers for it itself.
+- **A format the vendor answers without usage is refused.** The same pass reads `response_format`:
+  one the route's vendor lists (`vendor.RefusedFormats`: `srt` and `vtt` at Morph) is the client's
+  **400**, as the answer would carry nothing to charge on. Why, and what would serve them, is in
+  [vendor_quirks.md](../../../service/vendor/vendor_quirks.md).
 - **Only what `body` reads is on a clock.** Every body `body` reads — a whole JSON body, a form up
   to its `model` — must arrive within 60 seconds of the headers or the request is a **408**: header
   timeouts stop at the headers, and without this a client dripping its body holds a goroutine and up

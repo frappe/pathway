@@ -21,6 +21,7 @@ import (
 	"github.com/frappe/pathway/internal/service/metering"
 	"github.com/frappe/pathway/internal/service/routing"
 	"github.com/frappe/pathway/internal/service/transform"
+	"github.com/frappe/pathway/internal/service/vendor"
 	"github.com/frappe/pathway/internal/transport/http/proxy"
 	"github.com/frappe/pathway/internal/transport/respond"
 )
@@ -481,7 +482,8 @@ func newTransform(deps Deps) (Middleware, error) {
 			// neither has a JSON body, so the body transform chain below never runs on them.
 			rewriteQueryModel(r, state.Decision.Route.UpstreamModel)
 			if state.Body == nil {
-				rewriteMultipartModel(r, state.Decision.Route.UpstreamModel)
+				route := state.Decision.Route
+				rewriteMultipartModel(r, route.UpstreamModel, vendor.Of(route).RefusedFormats())
 				next.ServeHTTP(w, r)
 				return
 			}

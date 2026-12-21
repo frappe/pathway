@@ -32,6 +32,9 @@ type Vendor interface {
 	// DroppedFields is each top-level field of a request this vendor reads and is not sent, on
 	// either shape. Ours and not a quirk, so a row cannot switch it off.
 	DroppedFields() []string
+	// RefusedFormats is each `response_format` of an upload this vendor is not sent: its answer
+	// carries no usage, so the vendor's bill for it could not be charged on. Ours and not a quirk.
+	RefusedFormats() []string
 	// Quirks names each of the rewrites above this vendor has, by the names QuirkNames lists: what
 	// the control plane offers to switch off per model. The rest are the shape's, and this
 	// vendor's methods for them change nothing.

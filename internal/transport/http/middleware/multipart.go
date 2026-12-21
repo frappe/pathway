@@ -2,14 +2,18 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+
+	"github.com/frappe/pathway/internal/domain"
 )
 
 // The OpenAI endpoints that carry a file — audio/transcriptions, audio/translations, images/edits,
@@ -19,6 +23,7 @@ import (
 const (
 	modelField   = "model"
 	sessionField = "user"
+	formatField  = "response_format"
 	// maxFieldBytes bounds a form value this reads. A model name is tens of bytes; the limit is here
 	// so a part *named* `model` cannot make the gateway hold a large one.
 	maxFieldBytes = 4 << 10
@@ -178,11 +183,12 @@ func readFormValue(part *multipart.Part) (string, error) {
 }
 
 // rewriteMultipartModel wraps a multipart body so every `model` form field is replaced with
-// upstreamModel on read, streaming all other parts (including files) without buffering them.
+// upstreamModel on read, streaming all other parts (including files) without buffering them, and
+// a `response_format` among refusedFormats ends the upload as the client's 400.
 // The worker starts lazily on the first Read so an early return before proxying leaks nothing;
 // Close interrupts both ends so an aborted upload never strands the goroutine or spill file.
-func rewriteMultipartModel(r *http.Request, upstreamModel string) {
-	if upstreamModel == "" {
+func rewriteMultipartModel(r *http.Request, upstreamModel string, refusedFormats []string) {
+	if upstreamModel == "" && len(refusedFormats) == 0 {
 		return
 	}
 	boundary := multipartBoundary(r)
@@ -190,18 +196,20 @@ func rewriteMultipartModel(r *http.Request, upstreamModel string) {
 		return
 	}
 	r.Body = &multipartModelRewriter{
-		orig:          r.Body,
-		boundary:      boundary,
-		upstreamModel: upstreamModel,
+		orig:           r.Body,
+		boundary:       boundary,
+		upstreamModel:  upstreamModel,
+		refusedFormats: refusedFormats,
 	}
 	r.ContentLength = -1
 	r.Header.Del("Content-Length")
 }
 
 type multipartModelRewriter struct {
-	orig          io.ReadCloser
-	boundary      string
-	upstreamModel string
+	orig           io.ReadCloser
+	boundary       string
+	upstreamModel  string
+	refusedFormats []string
 
 	mu        sync.Mutex
 	pr        *io.PipeReader
@@ -249,7 +257,8 @@ func (m *multipartModelRewriter) Close() error {
 func (m *multipartModelRewriter) pump(pw *io.PipeWriter) {
 	defer m.closeOrig()
 	err := m.rewrite(pw)
-	if err != nil {
+	var refused domain.Denial
+	if err != nil && !errors.As(err, &refused) {
 		err = unreadableBody(err)
 	}
 	_ = pw.CloseWithError(err)
@@ -269,18 +278,40 @@ func (m *multipartModelRewriter) rewrite(pw *io.PipeWriter) error {
 		if err != nil {
 			return err
 		}
+		body, err := m.partBody(part)
+		if err != nil {
+			return err
+		}
 		dst, err := mw.CreatePart(part.Header)
 		if err != nil {
 			return err
 		}
-		if part.FileName() == "" && part.FormName() == modelField {
-			_, err = io.WriteString(dst, m.upstreamModel)
-		} else {
-			_, err = io.Copy(dst, part)
-		}
-		if err != nil {
+		if _, err := io.Copy(dst, body); err != nil {
 			return err
 		}
 		_ = part.Close()
 	}
+}
+
+// partBody is what goes upstream for a part: the upstream's name for a `model` field, a
+// `response_format` once it is one the vendor is sent, and any other part as it came.
+func (m *multipartModelRewriter) partBody(part *multipart.Part) (io.Reader, error) {
+	if part.FileName() != "" {
+		return part, nil
+	}
+	switch {
+	case part.FormName() == modelField && m.upstreamModel != "":
+		return strings.NewReader(m.upstreamModel), nil
+	case part.FormName() == formatField && len(m.refusedFormats) > 0:
+		format, err := readFormValue(part)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(m.refusedFormats, strings.ToLower(format)) {
+			return nil, domain.Deny(http.StatusBadRequest,
+				"response_format "+format+" is not supported for this model: ask for json, verbose_json or text")
+		}
+		return strings.NewReader(format), nil
+	}
+	return part, nil
 }
