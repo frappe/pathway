@@ -45,7 +45,7 @@ func (vendorFields) Apply(ctx Context, body Body) (bool, error) {
 var priceClassFields = []string{"speed", "inference_geo"}
 
 // dropPriceClass takes those fields off a request to a vendor: it runs at the class the vendor
-// account defaults to, and the caller is told. Ours, not a vendor's quirk, so every vendor's
+// account defaults to, and the caller is told. Not one the route row sets, which is the operator's. Ours, not a vendor's quirk, so every vendor's
 // Anthropic front gets it and no vendor type has a say. An engine we run gets the body as sent.
 // OpenAI's tier is `service_tier`, which the `servicetier` transform drops on every hop.
 func dropPriceClass(ctx Context, body Body) bool {
@@ -54,7 +54,7 @@ func dropPriceClass(ctx Context, body Body) bool {
 	}
 	dropped := false
 	for _, field := range priceClassFields {
-		if _, sent := body[field]; sent {
+		if _, sent := body[field]; sent && !ctx.sets(field) {
 			delete(body, field)
 			ctx.tell(field + "=default")
 			dropped = true

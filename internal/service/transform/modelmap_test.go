@@ -1,6 +1,9 @@
 package transform
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // The whole point: a customer's id and the vendor's dated snapshot are different strings, and only
 // the control plane knows the mapping.
@@ -55,7 +58,7 @@ func TestModelMapAppliesToEveryPath(t *testing.T) {
 
 // Both default lists must agree, or the dataplane test asserts a chain production never runs.
 func TestModelMapRunsByDefaultBeforeStreamUsage(t *testing.T) {
-	if len(Default) < 2 || Default[0] != "modelmap" {
-		t.Fatalf("Default = %v, want modelmap first", Default)
+	if model, usage := slices.Index(Default, "modelmap"), slices.Index(Default, "streamusage"); model < 0 || usage < model {
+		t.Fatalf("Default = %v, want modelmap before streamusage", Default)
 	}
 }

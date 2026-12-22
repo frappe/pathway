@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/frappe/pathway/internal/domain"
 )
 
 // Body is a decoded request body. json.RawMessage values, not `any`: a transform that touches one
@@ -34,6 +36,8 @@ type Context struct {
 	// SkipQuirks is each of the vendor's rewrites the route row switches off for this model, by
 	// the names vendor.Quirks lists.
 	SkipQuirks []string
+	// Set is the fields the route row sets on the body (`body`), as the control plane pushed them.
+	Set []domain.BodyField
 	// Fallback is true when the model serving is one of the caller's fallbacks, not the one asked for.
 	Fallback bool
 	// Efforts is the reasoning efforts the serving model lists, FallbackEffort the one it runs at as
@@ -43,6 +47,12 @@ type Context struct {
 	// Changed collects what a transform did that alters what the model does, as `field=value`, for
 	// the caller to be told. A rename is not one of these. Nil when nobody is listening.
 	Changed *[]string
+}
+
+// sets reports whether the route row sets `field` itself: such a field is the operator's, and a
+// transform that drops it from a caller's request leaves it to `providerbody`.
+func (c Context) sets(field string) bool {
+	return slices.ContainsFunc(c.Set, func(set domain.BodyField) bool { return set.Field == field })
 }
 
 // tell notes a change the caller is told of. A field told of twice keeps its last value: the
@@ -98,7 +108,7 @@ func Registered() []string {
 // Default is the chain the tests run: config.Defaults() with the two cache partitions that
 // isolate_caches appends, in that order. Order matters only in that a later transform sees an
 // earlier one's output.
-var Default = []string{"modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields", "cachesalt", "cachekey"}
+var Default = []string{"providerbody", "modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields", "cachesalt", "cachekey"}
 
 // Chain is an ordered, resolved set of transforms, replaceable in place under its own lock — the
 // middleware holds a pointer, and rebuilding the whole chain to change which rewrites run would be

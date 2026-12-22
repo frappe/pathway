@@ -477,8 +477,10 @@ each field dropped (`inference_geo=default` for the other):
 X-Grove-Changed: speed=default
 ```
 
-An account that has to run in the United States is set so at Anthropic, as its workspace's default
-inference geo (by its reference, not measured), and priced here at 1.1 times.
+An account that has to run in the United States says so on its Model Provider, in an Extra Body
+row (`inference_geo`, `"us"`): the row reaches here as the route's `body`, `providerbody` writes it
+on every request, and neither drop above takes a field a row sets. Its models are priced at 1.1
+times.
 
 The caller sends, on `/anthropic/v1/messages`:
 

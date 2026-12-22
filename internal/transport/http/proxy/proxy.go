@@ -163,7 +163,10 @@ func (p *Proxy) Reconfigure(opts Options) {
 // The caller owns the Outcome instead of taking it as a return value: ReverseProxy panics with
 // http.ErrAbortHandler when a client hangs up mid-stream, and the unwind discards a return value
 // along with whatever usage the tee had already captured.
-func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, external bool, upstream vendor.Vendor, swap ModelSwap, outcome *Outcome) {
+//
+// `complete` is the row's say on a client that leaves (domain.Route.OutlivesClient): the hop is
+// read to the upstream's end all the same, for the usage the vendor bills for it.
+func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, external, complete bool, upstream vendor.Vendor, swap ModelSwap, outcome *Outcome) {
 	// Stamped on the hop by the route stage; the request state lives a package up.
 	rid := r.Header.Get("X-Request-Id")
 	base, err := url.Parse(target)
@@ -174,7 +177,12 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 
 	// The hop has a context of its own under the client's, so an upstream gone silent can be cut
 	// while the client is still there, and the two told apart afterwards.
-	hop, cancel := context.WithCancelCause(r.Context())
+	under := r.Context()
+	// An upgrade has no end to read to: its session is over when its client is.
+	if complete && r.Header.Get("Upgrade") == "" {
+		under, w = context.WithoutCancel(under), undelivered{w}
+	}
+	hop, cancel := context.WithCancelCause(under)
 	defer cancel(nil)
 	events := &Hop{timed: p.streamTimeline()}
 	outcome.Hop = events
@@ -328,6 +336,17 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 	// the one already there, so the hop's events are reported without touching Rewrite.
 	reverse.ServeHTTP(w, r.WithContext(httptrace.WithClientTrace(hop, events.trace())))
 }
+
+// undelivered is the client's side of a hop that outlives its client: a write nobody takes is
+// dropped where it would have failed the copy, so ReverseProxy reads the upstream to its end.
+type undelivered struct{ http.ResponseWriter }
+
+func (u undelivered) Write(p []byte) (int, error) {
+	_, _ = u.ResponseWriter.Write(p)
+	return len(p), nil
+}
+
+func (u undelivered) Unwrap() http.ResponseWriter { return u.ResponseWriter }
 
 // relayed is what a client is shown of an upstream's response headers: what it needs to read the
 // body, to back off, and to finish an upgrade. Everything else stops here — a vendor's ids, its
