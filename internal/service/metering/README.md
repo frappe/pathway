@@ -30,6 +30,16 @@ read as one (`domain.ParseSplitUsage`), the last line being the upstream's runni
   line's prompt whole. Anthropic's own last line carries the output alone.
 - Every other count is the larger of the two, and `Total` is raised to `Prompt + Completion`.
 
+A pass the vendor bills apart is then added, for the vendors that have one (`vendor.BilledPasses`,
+carried on the report as `Passes`). Anthropic alone: it writes a compaction summary in a model call
+of its own, lists it under `usage.iterations` as an entry of type `compaction`, and leaves it out
+of the top-level counts, which are zero when the summary is all the request asked for (2026-12-22,
+Claude Sonnet 5.5: a top level of 675 input and 386 output beside a pass of 52,858 and 608). Each
+such entry's tokens, cache counters included, go on top (`Usage.AddPasses`), on a stream and on a
+whole answer alike. No other entry is added: a `message` entry is the top level already, and an
+advisor's is another model's. Another vendor's answer is read by its top level alone, whatever it
+lists.
+
 The larger of each prompt counter is not the prompt. Morph's first line is an estimate that can
 read above the count, and a first line can hold the whole prompt where the last one splits the
 cache read out of it. A first line with nothing to read, such as OpenAI's `"usage":null` chunks,

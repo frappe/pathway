@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
+	"slices"
 
 	"github.com/bytedance/sonic"
 )
@@ -178,6 +179,30 @@ func usageFrom(m map[string]json.RawMessage) (Usage, bool) {
 		}
 	}
 	return u, true
+}
+
+// AddPasses adds each entry of the `iterations` the usage line `raw` lists whose type is one of
+// `kinds`: a model call of its own that the vendor bills at the model's rates and leaves out of
+// the top-level counts. Which kinds, if any, is the vendor's to say (vendor.BilledPasses).
+func (u *Usage) AddPasses(raw []byte, kinds []string) {
+	if len(kinds) == 0 {
+		return
+	}
+	var passes []map[string]json.RawMessage
+	_ = sonic.Unmarshal(usageObject(raw)["iterations"], &passes)
+	for _, pass := range passes {
+		var kind string
+		if sonic.Unmarshal(pass["type"], &kind) != nil || !slices.Contains(kinds, kind) {
+			continue
+		}
+		billed, _ := usageFrom(pass)
+		u.Prompt += billed.Prompt
+		u.Completion += billed.Completion
+		u.Total += billed.Total
+		u.Cached += billed.Cached
+		u.CacheWrite += billed.CacheWrite
+		u.CacheWrite1h += billed.CacheWrite1h
+	}
 }
 
 // nestedInt reads object[key], 0 when the object is absent, null, or not carrying the key.

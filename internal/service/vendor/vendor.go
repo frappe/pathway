@@ -35,6 +35,9 @@ type Vendor interface {
 	// RefusedFormats is each `response_format` of an upload this vendor is not sent: its answer
 	// carries no usage, so the vendor's bill for it could not be charged on. Ours and not a quirk.
 	RefusedFormats() []string
+	// BilledPasses is each type of `usage.iterations` entry this vendor bills apart from the
+	// top-level counts of its answer: metering adds them (domain.Usage.AddPasses). Ours, not a quirk.
+	BilledPasses() []string
 	// Quirks names each of the rewrites above this vendor has, by the names QuirkNames lists: what
 	// the control plane offers to switch off per model. The rest are the shape's, and this
 	// vendor's methods for them change nothing.

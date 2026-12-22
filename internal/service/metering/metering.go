@@ -24,6 +24,9 @@ type Report struct {
 	Usage string
 	// UsageStart is the first usage line of a response that carried more than one. May be empty.
 	UsageStart string
+	// Passes is each type of `usage.iterations` entry the upstream bills apart from the top-level
+	// counts (vendor.BilledPasses): added to the usage. Empty for most.
+	Passes []string
 	// What it cost: the pricing that charges it (nil = unpriced), and the cap the key's balance
 	// is reported against.
 	Pricing *domain.Pricing
@@ -131,6 +134,7 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 		}
 		return fields, true
 	}
+	u.AddPasses([]byte(rep.Usage), rep.Passes)
 	trusted = u.Cached+u.CacheWrite <= u.Prompt
 	if !trusted {
 		u.Cached, u.CacheWrite, u.CacheWrite1h = 0, 0, 0
