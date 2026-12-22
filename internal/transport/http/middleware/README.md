@@ -66,6 +66,10 @@ Two consequences worth knowing:
   one the route's vendor lists (`vendor.RefusedFormats`: `srt` and `vtt` at Morph) is the client's
   **400**, as the answer would carry nothing to charge on. Why, and what would serve them, is in
   [vendor_quirks.md](../../../service/vendor/vendor_quirks.md).
+- **A JSON request the vendor would bill apart is refused.** Before the rewrites, `transform` asks
+  the route's vendor what in the body it is not sent (`vendor.Refuses`: a compaction at Anthropic)
+  and answers the client's **400** `<model> does not run <name>`, undialled and unmetered. The
+  reason is in the same file.
 - **Only what `body` reads is on a clock.** Every body `body` reads — a whole JSON body, a form up
   to its `model` — must arrive within 60 seconds of the headers or the request is a **408**: header
   timeouts stop at the headers, and without this a client dripping its body holds a goroutine and up

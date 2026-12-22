@@ -1,6 +1,7 @@
 package vendor
 
 import (
+	"encoding/json"
 	"io"
 	"strconv"
 
@@ -52,6 +53,9 @@ func (base) DroppedFields() []string { return nil }
 
 // RefusedFormats: none. An answer is metered off the usage it carries.
 func (base) RefusedFormats() []string { return nil }
+
+// Refuses: nothing. A request is metered off the usage its answer carries.
+func (base) Refuses(map[string]json.RawMessage) string { return "" }
 
 // Quirks: the cap's name is every third party's; nothing else here changes a body.
 func (base) Quirks() []string { return []string{"name_output_cap"} }

@@ -82,6 +82,38 @@ func TestOnlyMorphRefusesAnAnswerFormat(t *testing.T) {
 	}
 }
 
+// A compaction summary is billed where nothing here reads, so Anthropic is not asked for one. An
+// edit that only clears context is no model call, and a summary sent back costs nothing more.
+func TestOnlyAnthropicRefusesACompaction(t *testing.T) {
+	for _, tc := range []struct{ body, want, why string }{
+		{`{"compaction":{"type":"summarize"}}`, "compaction", "on demand"},
+		{`{"context_management":{"edits":[{"type":"clear_thinking_20251015"},{"type":"compact_20260112"}]}}`,
+			"compact_20260112", "at a threshold, behind another edit"},
+		{`{"context_management":{"edits":[{"type":"compact_20270101"}]}}`, "compact_20270101", "a version not met yet"},
+		{`{"context_management":{"edits":[{"type":"compact_20260112","Type":"clear_tool_uses_20250919"}]}}`,
+			"compact_20260112", "the exact key, as a vendor reads it"},
+		{`{"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]}}`, "", "clearing is no model call"},
+		{`{"messages":[{"role":"user","content":[{"type":"compaction","content":"s"}]}]}`, "", "a summary sent back"},
+		{`{"context_management":"none"}`, "", "unreadable is the upstream's to refuse"},
+	} {
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tc.body), &body); err != nil {
+			t.Fatal(err)
+		}
+		if got := For("anthropic").Refuses(body); got != tc.want {
+			t.Errorf("anthropic refuses %q of %s, want %q: %s", got, tc.body, tc.want, tc.why)
+		}
+		for _, name := range Names() {
+			if got := For(name).Refuses(body); name != "anthropic" && got != "" {
+				t.Errorf("%s refuses %q, and nobody measured it billing one apart", name, got)
+			}
+		}
+		if got := Engine.Refuses(body); got != "" {
+			t.Errorf("an engine of ours refuses %q", got)
+		}
+	}
+}
+
 func TestARowSwitchesAQuirkOffByName(t *testing.T) {
 	req := &Request{Body: map[string]json.RawMessage{"temperature": json.RawMessage("0.2"), "tools": json.RawMessage(`[{}]`)},
 		Skip: []string{"default_sampling"}}

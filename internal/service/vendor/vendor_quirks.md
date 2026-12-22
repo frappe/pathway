@@ -641,3 +641,39 @@ The caller gets:
 for them, neither built: ask Morph for JSON and answer in the format the caller asked for (`text` is
 the `text` field as it is, byte for byte on one clip; a subtitle file is built from
 `verbose_json`'s segments), or measure the clip's length off the upload.
+
+## 15. A summary billed apart
+
+**What the vendor does.** Anthropic compacts a conversation on its own side when asked: at a token
+threshold, by a `compact_20260112` edit under `context_management` (beta `compact-2026-01-12`), or
+on demand, by a top-level `compaction` (beta `compact-2026-09-04`). The summary is a model call of
+its own, billed at the model's rates and reported in `usage.iterations` alone. The top-level counts,
+which an answer is metered off, leave it out: on one streamed request to Claude Sonnet 5.5 the top
+level read 675 input and 386 output tokens beside a `compaction` iteration of 52,858 and 608
+(2026-12-22), a charge of about $0.005 against a bill of about $0.117. On demand the top level is
+zero, by Anthropic's reference; not measured here.
+
+**What the gateway does.** Not a rewrite: a request asking Anthropic for either is refused, the
+client's **400**, before the dial and with nothing metered. Not a quirk a row switches off: the
+reason is ours, so it is the type's `Refuses`, asked by the `transform` middleware before the
+rewrites. Any edit named `compact_…` is refused, so a later version is not sent unmeasured. An edit
+that only clears context (`clear_tool_uses_…`, `clear_thinking_…`) is no model call and goes
+through, and so does a `compaction` block the caller sends back in `messages`.
+
+The caller sends, on `/anthropic/v1/messages`:
+
+```json
+{"model": "anthropic/claude-sonnet-5-5", "max_tokens": 1024, "messages": [...],
+ "context_management": {"edits": [{"type": "compact_20260112"}]}}
+```
+
+The caller gets:
+
+```json
+{"error": {"message": "anthropic/claude-sonnet-5-5 does not run compact_20260112", "type": "invalid_request_error"}, "type": "error"}
+```
+
+**For now.** A caller summarizes on its own side. Claude Code 2.1.355 asks for neither: its
+`context_management` holds a `clear_thinking_20251015` edit alone (2026-12-22). To serve a
+compaction: meter the sum of `usage.iterations` when an answer carries one, each entry at the
+model's own rates.

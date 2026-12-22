@@ -63,7 +63,7 @@ What a vendor is sent in place of what the client sent:
   a Bearer, set by `upstreamauth`), and the answer's side: what its headers say of the hop
   (`Answered`: Baseten's own request id and retries), which refusals are read to the end before
   they are classed and what they mean (`Peeks`, `Classify`), and a rewrite of the answer itself
-  (`Relay`, which no vendor needs yet). A field it reads and is not sent is the type's as well (`DroppedFields`: Morph's run tags), and so is an answer format it is not asked for (`RefusedFormats`: Morph's subtitle files, which carry no usage to charge on). Where it partitions its prompt cache is the type's too
+  (`Relay`, which no vendor needs yet). A field it reads and is not sent is the type's as well (`DroppedFields`: Morph's run tags), and so is an answer format it is not asked for (`RefusedFormats`: Morph's subtitle files, which carry no usage to charge on), and a request it is not sent at all (`Refuses`: a compaction at Anthropic, billed outside the counts an answer is metered off). Where it partitions its prompt cache is the type's too
   (`CacheKey`, `MetadataCacheKey`: an engine's `cache_salt`, OpenAI's `prompt_cache_key`,
   DeepSeek's `user_id`), set to the tenant by `cachesalt` and `cachekey` when `isolate_caches` is
   on — ours, not a quirk, so no row switches it off. [vendor_quirks.md](vendor_quirks.md) shows each rewrite

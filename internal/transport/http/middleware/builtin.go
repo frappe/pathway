@@ -490,6 +490,11 @@ func newTransform(deps Deps) (Middleware, error) {
 				next.ServeHTTP(w, r)
 				return
 			}
+			// What the vendor would bill and its answer would not show: the caller's 400, undialled.
+			if name := vendor.Of(state.Decision.Route).Refuses(state.Body); name != "" {
+				Deny(w, r, domain.Deny(http.StatusBadRequest, state.ServingModel()+" does not run "+name))
+				return
+			}
 			var changes []string
 			changed, err := deps.Transform.Apply(transform.Context{
 				Path:           r.URL.Path,

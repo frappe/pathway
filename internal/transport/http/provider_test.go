@@ -218,6 +218,40 @@ func TestAPathTheVendorDoesNotServeNeverLeavesTheGateway(t *testing.T) {
 	}
 }
 
+// Anthropic bills a compaction summary outside the counts an answer is metered off, so a request
+// asking for one is refused before the dial. An edit that only clears context goes through.
+func TestACompactionIsRefusedBeforeTheDial(t *testing.T) {
+	for _, c := range []struct{ name, body, refused string }{
+		{"at a threshold", `{"model":"anthropic/claude-4-5","max_tokens":16,"context_management":{"edits":[{"type":"compact_20260112"}]}}`, "compact_20260112"},
+		{"on demand", `{"model":"anthropic/claude-4-5","max_tokens":16,"compaction":{"type":"summarize"}}`, "compaction"},
+		{"an edit that clears", `{"model":"anthropic/claude-4-5","max_tokens":16,"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]}}`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := providerFixture(t)
+			resp := f.post("/anthropic/v1/messages", c.body)
+
+			if c.refused == "" {
+				if resp.Code != http.StatusOK || f.seen.path == "" {
+					t.Fatalf("status = %d, dialled %q: an edit that costs nothing never reached the vendor", resp.Code, f.seen.path)
+				}
+				return
+			}
+			if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "does not run "+c.refused) {
+				t.Fatalf("status = %d, want a 400 naming %s: %s", resp.Code, c.refused, resp.Body)
+			}
+			if !strings.Contains(resp.Body.String(), `"type":"error"`) {
+				t.Errorf("refusal = %s, want Anthropic's envelope", resp.Body)
+			}
+			if f.seen.path != "" {
+				t.Errorf("the vendor was dialled anyway: %s", f.seen.path)
+			}
+			if usage := f.store.UsageOf("abc123"); usage["total_tokens"] != 0 {
+				t.Errorf("a refused request was metered: %v", usage)
+			}
+		})
+	}
+}
+
 // A tool the vendor would run on its own side is billed outside the tokens, and nothing here
 // meters it: a request that names one the route denies is refused in the surface's own envelope
 // before the dial. The caller's own tools go through.
