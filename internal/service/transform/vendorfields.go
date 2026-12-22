@@ -35,21 +35,30 @@ func (vendorFields) Apply(ctx Context, body Body) (bool, error) {
 	if ctx.Path != messages {
 		return vendor.RewriteChat(upstreamOf(ctx), req)
 	}
-	dropped := dropSpeed(ctx, body)
+	dropped := dropPriceClass(ctx, body)
 	changed, err := vendor.RewriteMessages(upstreamOf(ctx), req)
 	return dropped || changed, err
 }
 
-// dropSpeed takes fast mode off a request to a vendor. `speed` is Anthropic's faster tier at twice
-// the rate, and nothing here prices it: the request goes at the standard speed and the caller is
-// told. Ours, not a vendor's quirk, so every vendor's Anthropic front gets it and no vendor type
-// has a say. An engine we run gets the body as sent. OpenAI's tier is `service_tier`, which the
-// `servicetier` transform drops on every hop.
-func dropSpeed(ctx Context, body Body) bool {
-	if _, sent := body["speed"]; !ctx.Provider || !sent {
+// priceClassFields pick one of Anthropic's dearer price classes, and nothing here prices one:
+// `speed` is its faster tier at twice the rate, `inference_geo` its US-only inference at 1.1 times.
+var priceClassFields = []string{"speed", "inference_geo"}
+
+// dropPriceClass takes those fields off a request to a vendor: it runs at the class the vendor
+// account defaults to, and the caller is told. Ours, not a vendor's quirk, so every vendor's
+// Anthropic front gets it and no vendor type has a say. An engine we run gets the body as sent.
+// OpenAI's tier is `service_tier`, which the `servicetier` transform drops on every hop.
+func dropPriceClass(ctx Context, body Body) bool {
+	if !ctx.Provider {
 		return false
 	}
-	delete(body, "speed")
-	ctx.tell("speed=default")
-	return true
+	dropped := false
+	for _, field := range priceClassFields {
+		if _, sent := body[field]; sent {
+			delete(body, field)
+			ctx.tell(field + "=default")
+			dropped = true
+		}
+	}
+	return dropped
 }
