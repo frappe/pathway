@@ -82,6 +82,21 @@ func TestOnlyMorphRefusesAnAnswerFormat(t *testing.T) {
 	}
 }
 
+// A compaction summary is billed apart from the top-level counts by Anthropic alone, as measured.
+func TestOnlyAnthropicBillsAPassApart(t *testing.T) {
+	if got := For("anthropic").BilledPasses(); !slices.Equal(got, []string{"compaction"}) {
+		t.Errorf("anthropic bills %v apart, want the compaction pass", got)
+	}
+	for _, name := range Names() {
+		if passes := For(name).BilledPasses(); name != "anthropic" && len(passes) != 0 {
+			t.Errorf("%s bills %v apart, and nobody measured it listing one", name, passes)
+		}
+	}
+	if passes := Engine.BilledPasses(); len(passes) != 0 {
+		t.Errorf("an engine of ours bills %v apart", passes)
+	}
+}
+
 func TestARowSwitchesAQuirkOffByName(t *testing.T) {
 	req := &Request{Body: map[string]json.RawMessage{"temperature": json.RawMessage("0.2"), "tools": json.RawMessage(`[{}]`)},
 		Skip: []string{"default_sampling"}}

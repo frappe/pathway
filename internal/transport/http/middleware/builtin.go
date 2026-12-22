@@ -458,6 +458,7 @@ func newMeter(deps Deps) (Middleware, error) {
 					Model:          state.ServingModel(),
 					Usage:          state.Outcome.Usage,
 					UsageStart:     state.Outcome.UsageStart,
+					Passes:         vendor.Of(state.Decision.Route).BilledPasses(),
 					Pricing:        state.Decision.Route.Pricing,
 					Budget:         state.Identity.Key.Budget,
 					Holders:        domain.Holders(state.Identity.Key, state.ServingModel()),

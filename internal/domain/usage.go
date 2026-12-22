@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
+	"slices"
 
 	"github.com/bytedance/sonic"
 )
@@ -116,8 +117,7 @@ func lastUsageObject(raw []byte) map[string]json.RawMessage {
 	}
 }
 
-// usageFrom normalizes one usage object, in either key dialect. A compaction pass an Anthropic
-// answer lists under `iterations` is added to it.
+// usageFrom normalizes one usage object, in either key dialect.
 func usageFrom(m map[string]json.RawMessage) (Usage, bool) {
 	geti := func(keys ...string) (int, bool) {
 		for _, k := range keys {
@@ -178,28 +178,30 @@ func usageFrom(m map[string]json.RawMessage) (Usage, bool) {
 			u.Total = p + c
 		}
 	}
-	u.addCompactions(m["iterations"])
 	return u, true
 }
 
-// addCompactions adds each compaction pass of an Anthropic answer's `iterations`: a summary is a
-// model call of its own, billed at the model's rates and left out of the top-level counts (zero
-// when the request asked for the summary alone). No other pass is added: a `message` pass is the
-// top level already, and an advisor's is another model's.
-func (u *Usage) addCompactions(iterations json.RawMessage) {
+// AddPasses adds each entry of the `iterations` the usage line `raw` lists whose type is one of
+// `kinds`: a model call of its own that the vendor bills at the model's rates and leaves out of
+// the top-level counts. Which kinds, if any, is the vendor's to say (vendor.BilledPasses).
+func (u *Usage) AddPasses(raw []byte, kinds []string) {
+	if len(kinds) == 0 {
+		return
+	}
 	var passes []map[string]json.RawMessage
-	_ = sonic.Unmarshal(iterations, &passes)
+	_ = sonic.Unmarshal(usageObject(raw)["iterations"], &passes)
 	for _, pass := range passes {
-		if string(pass["type"]) != `"compaction"` {
+		var kind string
+		if sonic.Unmarshal(pass["type"], &kind) != nil || !slices.Contains(kinds, kind) {
 			continue
 		}
-		summary, _ := usageFrom(pass)
-		u.Prompt += summary.Prompt
-		u.Completion += summary.Completion
-		u.Total += summary.Total
-		u.Cached += summary.Cached
-		u.CacheWrite += summary.CacheWrite
-		u.CacheWrite1h += summary.CacheWrite1h
+		billed, _ := usageFrom(pass)
+		u.Prompt += billed.Prompt
+		u.Completion += billed.Completion
+		u.Total += billed.Total
+		u.Cached += billed.Cached
+		u.CacheWrite += billed.CacheWrite
+		u.CacheWrite1h += billed.CacheWrite1h
 	}
 }
 

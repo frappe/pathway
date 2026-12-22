@@ -53,6 +53,9 @@ func (base) DroppedFields() []string { return nil }
 // RefusedFormats: none. An answer is metered off the usage it carries.
 func (base) RefusedFormats() []string { return nil }
 
+// BilledPasses: none. The top-level counts are what an answer cost.
+func (base) BilledPasses() []string { return nil }
+
 // Quirks: the cap's name is every third party's; nothing else here changes a body.
 func (base) Quirks() []string { return []string{"name_output_cap"} }
 

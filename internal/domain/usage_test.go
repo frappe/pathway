@@ -169,13 +169,19 @@ func TestParseUsageAnthropicCacheWrites(t *testing.T) {
 }
 
 // Anthropic bills a compaction summary as a pass of its own, listed under `iterations` and left out
-// of the top-level counts, which are zero when the summary is all the request asked for. The usage
-// objects are Claude Sonnet 5.5's own, 2026-12-22, but for the one written to show the cache.
-func TestACompactionPassIsAddedToTheUsage(t *testing.T) {
+// of the top-level counts, which are zero when the summary is all the request asked for. Only the
+// kinds the vendor names are added. The usage objects are Claude Sonnet 5.5's own, 2026-12-22, but
+// for the one written to show the cache.
+func TestAPassTheVendorBillsApartIsAddedToTheUsage(t *testing.T) {
 	const noCache = `"cache_read_input_tokens":0,"cache_creation_input_tokens":0,` +
 		`"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`
+	compaction := []string{"compaction"}
+	const onDemand = `data: {"type":"message_delta","usage":{"input_tokens":0,"cache_creation_input_tokens":0,` +
+		`"cache_read_input_tokens":0,"output_tokens":0,"iterations":[` +
+		`{"input_tokens":161,"output_tokens":372,` + noCache + `,"type":"compaction"}]}}`
 	for name, tc := range map[string]struct {
 		first, last string
+		kinds       []string
 		want        Usage
 	}{
 		"at a threshold: the summary beside the answer": {
@@ -184,32 +190,32 @@ func TestACompactionPassIsAddedToTheUsage(t *testing.T) {
 				`"cache_read_input_tokens":0,"output_tokens":386,"output_tokens_details":{"thinking_tokens":273},"iterations":[` +
 				`{"input_tokens":52858,"output_tokens":608,` + noCache + `,"type":"compaction"},` +
 				`{"input_tokens":675,"output_tokens":386,` + noCache + `,"type":"message"}]}}`,
-			Usage{Prompt: 53533, Completion: 994, Total: 54527},
+			compaction, Usage{Prompt: 53533, Completion: 994, Total: 54527},
 		},
 		"on demand: a top level of zero": {
 			`data: {"type":"message_start","message":{"usage":{"input_tokens":0,` + noCache + `,"output_tokens":0}}}`,
-			`data: {"type":"message_delta","usage":{"input_tokens":0,"cache_creation_input_tokens":0,` +
-				`"cache_read_input_tokens":0,"output_tokens":0,"iterations":[` +
-				`{"input_tokens":161,"output_tokens":372,` + noCache + `,"type":"compaction"}]}}`,
-			Usage{Prompt: 161, Completion: 372, Total: 533},
+			onDemand, compaction, Usage{Prompt: 161, Completion: 372, Total: 533},
+		},
+		"a vendor that bills no pass apart: the top level alone": {
+			"", onDemand, nil, Usage{},
 		},
 		"a whole answer, the summary read from and written to the cache": {
 			"", `{"usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":30,"cache_creation_input_tokens":0,` +
 				`"iterations":[{"type":"compaction","input_tokens":100,"output_tokens":40,"cache_read_input_tokens":500,` +
 				`"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":5}},` +
 				`{"type":"message","input_tokens":10,"output_tokens":2,"cache_read_input_tokens":30}]}}`,
-			Usage{Prompt: 660, Completion: 42, Total: 702, Cached: 530, CacheWrite: 20, CacheWrite1h: 5},
+			compaction, Usage{Prompt: 660, Completion: 42, Total: 702, Cached: 530, CacheWrite: 20, CacheWrite1h: 5},
 		},
 		"an advisor's pass is another model's and is not added": {
 			"", `{"usage":{"input_tokens":2411,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":200,` +
 				`"iterations":[{"input_tokens":1015,"output_tokens":26,"type":"message"},` +
 				`{"input_tokens":2620,"output_tokens":415,"type":"advisor_message","model":"claude-opus-5-5"},` +
 				`{"input_tokens":1396,"output_tokens":174,"type":"message"}]}}`,
-			Usage{Prompt: 2411, Completion: 200, Total: 2611},
+			compaction, Usage{Prompt: 2411, Completion: 200, Total: 2611},
 		},
 		"iterations that are not a list": {
 			"", `{"usage":{"input_tokens":7,"output_tokens":3,"iterations":"none"}}`,
-			Usage{Prompt: 7, Completion: 3, Total: 10},
+			compaction, Usage{Prompt: 7, Completion: 3, Total: 10},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,6 +223,7 @@ func TestACompactionPassIsAddedToTheUsage(t *testing.T) {
 			if tc.first != "" {
 				got, ok = ParseSplitUsage([]byte(tc.first), []byte(tc.last))
 			}
+			got.AddPasses([]byte(tc.last), tc.kinds)
 			if !ok || got != tc.want {
 				t.Errorf("got %+v ok=%v, want %+v", got, ok, tc.want)
 			}
