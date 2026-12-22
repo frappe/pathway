@@ -499,6 +499,7 @@ func newTransform(deps Deps) (Middleware, error) {
 				Provider:       state.Decision.Route.IsProvider(),
 				Vendor:         state.Decision.Route.Vendor,
 				SkipQuirks:     state.Decision.Route.SkipQuirks,
+				Set:            state.Decision.Route.Body,
 				Fallback:       state.Fallback != "",
 				Efforts:        state.Decision.Route.SupportedReasoningEfforts,
 				FallbackEffort: state.Decision.Route.FallbackReasoningEffort,

@@ -114,7 +114,7 @@ type Resolved struct {
 func Defaults() Resolved {
 	return Resolved{
 		LogLevel:            slog.LevelInfo,
-		Transforms:          []string{"modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields"},
+		Transforms:          []string{"providerbody", "modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields"},
 		SyntheticSessionTTL: 0,
 		MaxBodyBytes:        32 << 20,
 		UpstreamReadTimeout: 600 * time.Second,

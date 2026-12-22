@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Route is one placement of a model: the vLLM instance's URL plus the internal
 // key to reach it. Mirrors an entry of Redis deploy:<model> (§8A.D).
@@ -66,6 +69,10 @@ type Route struct {
 	// Headers the control plane adds to a provider hop (`anthropic-beta`, a vendor's own). Set
 	// before the vendor type's, so the credential and the version header always win.
 	Headers map[string]string `json:"headers,omitempty"`
+	// Body is the top-level fields the control plane sets on a provider hop's JSON body
+	// (`inference_geo`), in its order: what the vendor account is asked for is the operator's to
+	// say, never the caller's.
+	Body []BodyField `json:"body,omitempty"`
 	// Dialect is the API shape this upstream speaks: "openai" or "anthropic". Blank means BOTH on a
 	// row we run — vLLM answers both surfaces natively — and NOTHING on a provider: a vendor row
 	// without a dialect is malformed, so it serves no path rather than a guessed one.
@@ -73,6 +80,14 @@ type Route struct {
 	// Pricing is the sell price in force, stamped on every row of the model. Absent on an ingress's
 	// own rows, which meter nothing; a gateway serves no row without one (IsPriced).
 	Pricing *Pricing `json:"pricing,omitempty"`
+}
+
+// BodyField is one field a provider row sets on the request body. Its value replaces the one the
+// caller sent; AddIfAbsent puts it on a request that did not carry the field too.
+type BodyField struct {
+	Field       string          `json:"field"`
+	Value       json.RawMessage `json:"value"`
+	AddIfAbsent bool            `json:"add_if_absent"`
 }
 
 // IsPriced reports whether a request to this row can be charged: its pricing has an id to tag what

@@ -2,6 +2,7 @@ package provisioning
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -163,6 +164,31 @@ func TestAPushNamingAnUnknownVendorIsRefused(t *testing.T) {
 
 	if _, _, err := service.ReplaceRoutes(context.Background(), map[string][]domain.Route{"morph/chat": row("morph")}, false); err != nil {
 		t.Fatalf("a known vendor was refused: %v", err)
+	}
+}
+
+// A row that sets a body field with no name, or with no JSON value, is refused before any of the
+// push lands: it would break every request to the model. A well-formed one is taken.
+func TestAPushSettingAMalformedBodyFieldIsRefused(t *testing.T) {
+	store := memory.New()
+	service := New(store.Repositories(), quiet())
+	push := func(field, value string) error {
+		_, _, err := service.ReplaceRoutes(context.Background(), map[string][]domain.Route{"anthropic/chat": {{
+			EngineURL: "https://api.anthropic.com", Healthy: true, Kind: "provider", Vendor: "anthropic", Dialect: "anthropic",
+			Body: []domain.BodyField{{Field: field, Value: json.RawMessage(value), AddIfAbsent: true}}}}}, false)
+		return err
+	}
+	for _, bad := range [][2]string{{"", `"us"`}, {"inference_geo", ""}, {"inference_geo", `us`}} {
+		var denial domain.Denial
+		if err := push(bad[0], bad[1]); !errors.As(err, &denial) || denial.Status != 400 || !strings.Contains(denial.Reason, "anthropic/chat") {
+			t.Errorf("field %q value %q: err = %v, want a 400 naming the model", bad[0], bad[1], err)
+		}
+	}
+	if len(store.Routes) != 0 {
+		t.Errorf("a refused push landed: %v", store.Routes)
+	}
+	if err := push("inference_geo", `"us"`); err != nil {
+		t.Fatalf("a well-formed body field was refused: %v", err)
 	}
 }
 
