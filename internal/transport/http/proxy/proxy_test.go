@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func forward(p *Proxy, target string, external bool) Outcome {
 func forwardAs(p *Proxy, target string, upstream vendor.Vendor) Outcome {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	var out Outcome
-	p.Forward(httptest.NewRecorder(), r, target, upstream != vendor.Engine, upstream, ModelSwap{}, &out)
+	p.Forward(httptest.NewRecorder(), r, target, upstream != vendor.Engine, false, upstream, ModelSwap{}, &out)
 	return out
 }
 
@@ -109,6 +110,17 @@ func (deadClient) Write([]byte) (int, error) { return 0, errors.New("client gone
 
 func (d deadClient) Unwrap() http.ResponseWriter { return d.ResponseRecorder }
 
+// leavingClient is one that hangs up as the first bytes of the answer reach it.
+type leavingClient struct {
+	deadClient
+	leave func()
+}
+
+func (c leavingClient) Write(p []byte) (int, error) {
+	c.leave()
+	return c.deadClient.Write(p)
+}
+
 // Past carryLimit the tee keeps only the tail of a body. The usage object is in that tail, so the
 // request must still meter — under the limit and over it.
 func TestUsageSurvivesABodyPastTheCarryLimit(t *testing.T) {
@@ -148,7 +160,7 @@ func TestUsageSurvivesAClientHangup(t *testing.T) {
 				t.Fatalf("panic = %v, want ErrAbortHandler", p)
 			}
 		}()
-		New(Options{}, quiet()).Forward(deadClient{httptest.NewRecorder()}, r, server.URL, false,
+		New(Options{}, quiet()).Forward(deadClient{httptest.NewRecorder()}, r, server.URL, false, false,
 			vendor.Engine, ModelSwap{}, &out)
 	}()
 
@@ -199,7 +211,7 @@ func TestTheUpstreamIsNeverAskedToCompress(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	r.Header.Set("Accept-Encoding", "gzip, br")
 	var out Outcome
-	New(Options{}, quiet()).Forward(httptest.NewRecorder(), r, server.URL, false, vendor.Engine, ModelSwap{}, &out)
+	New(Options{}, quiet()).Forward(httptest.NewRecorder(), r, server.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 	if out.Status != http.StatusOK || asked != "" {
 		t.Errorf("status %d, upstream saw Accept-Encoding %q", out.Status, asked)
 	}
@@ -256,7 +268,7 @@ func TestAClientThatLeavesBeforeTheAnswerIsNotAFailedHop(t *testing.T) {
 	time.AfterFunc(50*time.Millisecond, leave)
 	recorder := httptest.NewRecorder()
 	var out Outcome
-	New(Options{}, quiet()).Forward(recorder, r, server.URL, false, vendor.Engine, ModelSwap{}, &out)
+	New(Options{}, quiet()).Forward(recorder, r, server.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 
 	if out.Cut != domain.CutClientLeft || out.Class != domain.ClassCancelled || out.Status != 0 || recorder.Code != StatusClientClosed {
 		t.Errorf("cut %q, class %q, upstream status %d, answered %d", out.Cut, out.Class, out.Status, recorder.Code)
@@ -387,6 +399,56 @@ func TestACutMessagesStreamIsCountedByItsNewestUsageLine(t *testing.T) {
 	}
 }
 
+// A hop set to complete is read to the upstream's last byte after its client has gone, and the
+// upstream is never told: the vendor bills the whole answer, so the whole answer is counted. One
+// set to cancel lets the upstream go and counts what had arrived.
+func TestAHopSetToCompleteOutlivesItsClient(t *testing.T) {
+	const start = "event: message_start\n" + `data: {"type":"message_start","message":{"usage":` +
+		`{"input_tokens":28,"output_tokens":2}}}` + "\n\n"
+	const end = "event: message_delta\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":626}}` + "\n\n"
+	for name, tc := range map[string]struct {
+		complete bool
+		want     int
+	}{"complete": {true, 626}, "cancel": {false, 2}} {
+		left, told := make(chan struct{}), make(chan bool, 1)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, start)
+			w.(http.Flusher).Flush()
+			<-left
+			if !tc.complete {
+				// The rest is written only once the gateway has let go, so none of it can be read.
+				<-r.Context().Done()
+			}
+			told <- r.Context().Err() != nil
+			_, _ = io.WriteString(w, end)
+		}))
+		t.Cleanup(server.Close)
+
+		ctx, hangUp := context.WithCancel(context.WithValue(context.Background(), http.ServerContextKey, &http.Server{}))
+		r := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{}`)).WithContext(ctx)
+		// Gone as the first event reaches it, so that event is read whichever way the row is set.
+		client := leavingClient{deadClient{httptest.NewRecorder()}, sync.OnceFunc(func() { hangUp(); close(left) })}
+		var out Outcome
+		func() {
+			defer func() { _ = recover() }()
+			New(Options{}, quiet()).Forward(client, r, server.URL, true, tc.complete, vendor.Engine, ModelSwap{}, &out)
+		}()
+
+		got, ok := domain.ParseSplitUsage([]byte(out.UsageStart), []byte(out.Usage))
+		if !ok || got.Prompt != 28 || got.Completion != tc.want {
+			t.Errorf("%s: counted %+v ok=%v, want 28 in and %d out", name, got, ok, tc.want)
+		}
+		if wasTold := <-told; wasTold == tc.complete {
+			t.Errorf("%s: upstream cancelled = %v", name, wasTold)
+		}
+		if tc.complete && (out.Cut != domain.CutClientLeft || out.Status != http.StatusOK) {
+			t.Errorf("complete: cut %q status %d, want the client's cut on a 200", out.Cut, out.Status)
+		}
+	}
+}
+
 // A client sees only what it needs of an upstream's headers. A vendor's ids, cookies, rate limits
 // and our own ingress's headers stop at the gateway.
 func TestOnlyTheRelayedHeadersReachTheClient(t *testing.T) {
@@ -426,7 +488,7 @@ func forwardOn(p *Proxy, target, dialect string) (Outcome, *httptest.ResponseRec
 	r = r.WithContext(respond.WithDialect(r.Context(), dialect))
 	w := httptest.NewRecorder()
 	var out Outcome
-	p.Forward(w, r, target, false, vendor.Engine, ModelSwap{}, &out)
+	p.Forward(w, r, target, false, false, vendor.Engine, ModelSwap{}, &out)
 	return out, w
 }
 
@@ -608,7 +670,7 @@ func TestAClientThatStopsReadingIsNotTheUpstreamsSilence(t *testing.T) {
 	}()
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	var out Outcome
-	New(Options{ReadTimeout: limit}, quiet()).Forward(client, r, server.URL, false, vendor.Engine, ModelSwap{}, &out)
+	New(Options{ReadTimeout: limit}, quiet()).Forward(client, r, server.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 
 	if out.Cut != domain.CutClientLeft || out.Class != domain.ClassCancelled || domain.IsHopFailure("200", "", out.Cut) {
 		t.Errorf("cut %q, class %q, want the client's cut and a hop that counts against nobody", out.Cut, out.Class)
@@ -786,7 +848,7 @@ func TestAnEarlyAnswerRacesNothingOnTheHop(t *testing.T) {
 
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(strings.Repeat("x", 1<<20)))
 	var out Outcome
-	New(Options{}, quiet()).Forward(httptest.NewRecorder(), r, server.URL, false, vendor.Engine, ModelSwap{}, &out)
+	New(Options{}, quiet()).Forward(httptest.NewRecorder(), r, server.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 	if out.Hop == nil {
 		t.Fatal("no hop on a served request")
 	}
@@ -804,7 +866,7 @@ func TestAFailedHopIsAnErrorLoggedUnderTheRequestID(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	r.Header.Set("X-Request-Id", "01999999-0000-7000-8000-000000000001")
 	var out Outcome
-	New(Options{}, slog.New(slog.NewJSONHandler(&log, nil))).Forward(httptest.NewRecorder(), r, dead.URL, false, vendor.Engine, ModelSwap{}, &out)
+	New(Options{}, slog.New(slog.NewJSONHandler(&log, nil))).Forward(httptest.NewRecorder(), r, dead.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 	if !strings.Contains(log.String(), `"rid":"01999999-0000-7000-8000-000000000001"`) {
 		t.Errorf("error log line = %s, want the request id on it", log.String())
 	}
@@ -831,7 +893,7 @@ func TestAStreamsTimelineIsOneLineWhenAsked(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	r.Header.Set("X-Request-Id", "rid-1")
 	var out Outcome
-	timed.Forward(httptest.NewRecorder(), r, server.URL, false, vendor.Engine, ModelSwap{}, &out)
+	timed.Forward(httptest.NewRecorder(), r, server.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
 	var line struct {
 		Msg   string    `json:"msg"`

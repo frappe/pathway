@@ -161,7 +161,8 @@ func (s *Service) ApplyState(ctx context.Context, push repository.StatePush) (re
 // off a quirk this gateway does not know (vendor.QuirkNames), since a misspelt one would silently
 // leave the rewrite on, or when a vendor row names a vendor it has not met (vendor.Names), whose
 // quirks nobody has checked, or when a row sets a body field with no name or no JSON value, which
-// would break every request to it. The whole push, not the one model: a push is one transaction, and the
+// would break every request to it, or when a row names an on_client_disconnect other than cancel
+// or complete, which would read as cancel while the control plane shows otherwise. The whole push, not the one model: a push is one transaction, and the
 // control plane retries it each tick until the row is fixed — so the model is named here too,
 // where an operator with no control-plane access looks. Models are walked in order so the one
 // named is the same on every push.
@@ -181,6 +182,10 @@ func (s *Service) wellFormed(table map[string][]domain.Route) error {
 					s.log.Warn("routes push refused: unknown quirk", "model", model, "quirk", name, "known", vendor.QuirkNames())
 					return domain.Deny(400, model+" skips a quirk this gateway does not know: "+name)
 				}
+			}
+			if mode := route.OnClientDisconnect; mode != "" && mode != domain.DisconnectCancel && mode != domain.DisconnectComplete {
+				s.log.Warn("routes push refused: unknown on_client_disconnect", "model", model, "value", mode)
+				return domain.Deny(400, model+" names an on_client_disconnect this gateway does not know: "+mode)
 			}
 			for _, set := range route.Body {
 				if set.Field == "" || !json.Valid(set.Value) {

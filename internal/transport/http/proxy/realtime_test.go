@@ -62,7 +62,7 @@ func TestARealtimeSessionWhoseClientStoppedReadingIsStillEnded(t *testing.T) {
 			ended := make(chan Outcome, 1)
 			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var out Outcome
-				p.Forward(w, r, engine.URL, false, vendor.Engine, ModelSwap{}, &out)
+				p.Forward(w, r, engine.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 				ended <- out
 			}))
 			t.Cleanup(front.Close)
@@ -113,7 +113,7 @@ func TestAQuietRealtimeSessionIsNotCutAtTheReadTimeout(t *testing.T) {
 	ended := make(chan Outcome, 1)
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var out Outcome
-		p.Forward(w, r, engine.URL, false, vendor.Engine, ModelSwap{}, &out)
+		p.Forward(w, r, engine.URL, false, false, vendor.Engine, ModelSwap{}, &out)
 		ended <- out
 	}))
 	t.Cleanup(front.Close)

@@ -49,6 +49,15 @@ more of the body, then the client to take what was read. Whichever runs out, the
 and the cut is named for the side that was silent: `upstream_idle`, which counts against the target,
 or `client_left`, which does not. A client that reads slowly uses up none of the upstream's wait.
 
+A row may say otherwise of a client that is gone: `on_client_disconnect: "complete"`, set by the
+control plane on a vendor's rows. The hop then has a context the client's leaving does not cancel,
+and a write nobody takes is dropped where it would have failed the copy (`undelivered`), so the
+upstream is read to its last byte and the usage it bills for is the usage metered. The cut is
+still `client_left`. It runs for as long as the vendor writes: only its own silence, for
+`upstream_read_timeout`, ends it early. A client that is still connected and reads nothing is cut
+as before, and an upgrade is never completed: a realtime session is metered by its seconds, and
+those end with the client.
+
 One exception, at the end only. When an event stream breaks off — a side went silent for
 `upstream_read_timeout`, or the upstream's body failed — while the client is still there, `proxy/streamend.go`
 closes the event in progress and appends one error event in the surface's shape, the one its SDK

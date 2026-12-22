@@ -138,6 +138,7 @@ own fields. A model's rows are all provider rows or none; a mixed push is a 400,
   "upstream_model": "claude-sonnet-4-5-20250929",
   "headers":        {"anthropic-beta": "interleaved-thinking-2025-05-14"},
   "body":           [{"field": "inference_geo", "value": "us", "add_if_absent": true}],
+  "on_client_disconnect": "complete",
   "dialect":        "anthropic",
   "denied_tools":   ["web_search_20250305", "web_search_20260209", "code_execution_20260521"],
   "skip_quirks":    []
@@ -162,6 +163,11 @@ without it only a request that carried the field is rewritten. The `providerbody
 them first, so the gateway's own `model` and `stream_options` land on top, and `service_tier`,
 `speed` and `inference_geo` are not dropped when a row sets them. A row with no `field` or no JSON
 `value` is a 400 before any of the push lands. Absent on a row pushed before the field existed.
+
+`on_client_disconnect` is what a hop on the row does once its client has gone, a Model's On Client
+Disconnect or else its Model Provider's: `"complete"` reads the upstream to its end and meters the
+usage it reports there, `"cancel"` or nothing lets the upstream go at once and meters what had
+arrived. Any other word is a 400 before any of the push lands.
 
 `denied_tools` is what the vendor would run on its own side and bill outside the token counts,
 which nothing here meters: a `tools[].type` or a top-level request field, as the control plane's

@@ -167,6 +167,21 @@ func TestAPushNamingAnUnknownVendorIsRefused(t *testing.T) {
 	}
 }
 
+// A row may say cancel, complete or nothing of a client that leaves. Anything else is refused: it
+// would run as cancel while the control plane shows another word.
+func TestAPushNamingAnUnknownOnClientDisconnectIsRefused(t *testing.T) {
+	service := New(memory.New().Repositories(), quiet())
+	for mode, refused := range map[string]bool{"": false, "cancel": false, "complete": false, "Complete": true, "drain": true} {
+		_, _, err := service.ReplaceRoutes(context.Background(), map[string][]domain.Route{"anthropic/chat": {{
+			EngineURL: "https://api.anthropic.com", Healthy: true, Kind: "provider", Vendor: "anthropic", Dialect: "anthropic",
+			OnClientDisconnect: mode}}}, false)
+		var denial domain.Denial
+		if got := errors.As(err, &denial) && denial.Status == 400; got != refused || (err != nil && !refused) {
+			t.Errorf("on_client_disconnect %q: err = %v, refused should be %v", mode, err, refused)
+		}
+	}
+}
+
 // A row that sets a body field with no name, or with no JSON value, is refused before any of the
 // push lands: it would break every request to the model. A well-formed one is taken.
 func TestAPushSettingAMalformedBodyFieldIsRefused(t *testing.T) {

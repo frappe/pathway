@@ -73,6 +73,10 @@ type Route struct {
 	// (`inference_geo`), in its order: what the vendor account is asked for is the operator's to
 	// say, never the caller's.
 	Body []BodyField `json:"body,omitempty"`
+	// OnClientDisconnect is what a hop on this row does once its client has gone: DisconnectComplete
+	// reads the upstream to its end, so the usage counted is the usage the vendor bills; blank or
+	// DisconnectCancel lets the upstream go at once and counts what had arrived.
+	OnClientDisconnect string `json:"on_client_disconnect,omitempty"`
 	// Dialect is the API shape this upstream speaks: "openai" or "anthropic". Blank means BOTH on a
 	// row we run — vLLM answers both surfaces natively — and NOTHING on a provider: a vendor row
 	// without a dialect is malformed, so it serves no path rather than a guessed one.
@@ -81,6 +85,15 @@ type Route struct {
 	// own rows, which meter nothing; a gateway serves no row without one (IsPriced).
 	Pricing *Pricing `json:"pricing,omitempty"`
 }
+
+// What a row may say of a client that leaves (Route.OnClientDisconnect).
+const (
+	DisconnectCancel   = "cancel"
+	DisconnectComplete = "complete"
+)
+
+// OutlivesClient reports whether a hop on this row runs on after its client has gone.
+func (r Route) OutlivesClient() bool { return r.OnClientDisconnect == DisconnectComplete }
 
 // BodyField is one field a provider row sets on the request body. Its value replaces the one the
 // caller sent; AddIfAbsent puts it on a request that did not carry the field too.
