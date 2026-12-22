@@ -29,6 +29,12 @@ read as one (`domain.ParseSplitUsage`), the last line being the upstream's runni
 - A last line that counts no prompt, its prompt counters absent or all zero, leaves the first
   line's prompt whole. Anthropic's own last line carries the output alone.
 - Every other count is the larger of the two, and `Total` is raised to `Prompt + Completion`.
+- A compaction pass is added. Anthropic writes a summary in a model call of its own, lists it
+  under `usage.iterations` as an entry of type `compaction`, and leaves it out of the top-level
+  counts, which are zero when the summary is all the request asked for (2026-12-22, Claude Sonnet
+  5.5: a top level of 675 input and 386 output beside a pass of 52,858 and 608). Each such entry's
+  tokens, cache counters included, go on top, on a stream and on a whole answer alike. No other
+  entry is added: a `message` entry is the top level already, and an advisor's is another model's.
 
 The larger of each prompt counter is not the prompt. Morph's first line is an estimate that can
 read above the count, and a first line can hold the whole prompt where the last one splits the

@@ -218,6 +218,21 @@ func TestAPathTheVendorDoesNotServeNeverLeavesTheGateway(t *testing.T) {
 	}
 }
 
+// Anthropic lists a compaction summary under `usage.iterations` and leaves it out of the top-level
+// counts, zero when the summary is all that was asked for: the pass is metered all the same.
+func TestACompactionPassIsMetered(t *testing.T) {
+	f := providerFixtureAnswering(t, jsonEngine(`{"type":"message","stop_reason":"compaction","usage":{"input_tokens":0,`+
+		`"output_tokens":0,"iterations":[{"type":"compaction","input_tokens":161,"output_tokens":372}]}}`))
+	resp := f.post("/anthropic/v1/messages", `{"model":"anthropic/claude-4-5","max_tokens":16,"compaction":{"type":"summarize"}}`)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body)
+	}
+	if got := f.store.UsageOf("abc123")["total_tokens"]; got != 533 {
+		t.Errorf("metered %d tokens, want the summary's 161 + 372", got)
+	}
+}
+
 // A tool the vendor would run on its own side is billed outside the tokens, and nothing here
 // meters it: a request that names one the route denies is refused in the surface's own envelope
 // before the dial. The caller's own tools go through.
