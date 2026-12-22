@@ -35,7 +35,7 @@ vendor gets.
 | [An Anthropic front that reads a Bearer](#7-an-anthropic-front-that-reads-a-bearer) | Baseten | `Headers` | Anthropic |
 | [A function tool while the model reasons](#8-a-function-tool-while-the-model-reasons) | OpenAI | `UnreasonWithTools` | OpenAI |
 | [A temperature while the model reasons](#9-a-temperature-while-the-model-reasons) | OpenAI | `DefaultSampling` | OpenAI |
-| [Fast mode](#10-fast-mode) | every vendor | none: ours, in `vendorfields` | Anthropic |
+| [A dearer price class](#10-a-dearer-price-class) | every vendor | none: ours, in `vendorfields` | Anthropic |
 
 Four of these change what the model does: 6, 8, 9 and 10. The caller is told of each on the
 answer, in the `X-Grove-Changed` header. 6 and 8 are not applied when the caller said what they
@@ -459,20 +459,26 @@ per-model switch before it is routed.
    embedding `base`, and a row in `known`.
 4. Add a section here: what the vendor does, the rewrite, what is sent and what the vendor gets.
 
-## 10. Fast mode
+## 10. A dearer price class
 
 **What the vendor does.** Anthropic runs a request with `speed: "fast"` (and the
-`fast-mode-2026-02-01` beta) on its faster tier, at twice the per-token rate. Nothing here prices
-that tier, so a caller who sends it would be billed the standard rate for the fast one.
+`fast-mode-2026-02-01` beta) on its faster tier, at twice the per-token rate, and one with
+`inference_geo: "us"` in the United States only, at 1.1 times the rate on every token count
+(2026-12-22, `claude-sonnet-5-5`: taken, and the answer's `usage.inference_geo` says `us`). Nothing
+here prices either class, so a caller who sends one would be billed the standard rate for it.
 
-**The rewrite.** `speed` is removed on the Anthropic shape for every vendor: the request runs at the
-standard speed. Not a vendor's quirk but our own refusal to pay for it, so no vendor type has a
-say: it is `vendorfields`' own. OpenAI's tier is `service_tier`, which the `servicetier` transform drops on every
-hop. The answer says so:
+**The rewrite.** `speed` and `inference_geo` are removed on the Anthropic shape for every vendor:
+the request runs at the class the vendor account defaults to. Not a vendor's quirk but our own
+refusal to pay for it, so no vendor type has a say: it is `vendorfields`' own. OpenAI's tier is
+`service_tier`, which the `servicetier` transform drops on every hop. The answer says so, naming
+each field dropped (`inference_geo=default` for the other):
 
 ```
 X-Grove-Changed: speed=default
 ```
+
+An account that has to run in the United States is set so at Anthropic, as its workspace's default
+inference geo (by its reference, not measured), and priced here at 1.1 times.
 
 The caller sends, on `/anthropic/v1/messages`:
 

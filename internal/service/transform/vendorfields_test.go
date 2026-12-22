@@ -292,9 +292,9 @@ func TestTheMessagesShapeIsSentAsItCame(t *testing.T) {
 	}
 }
 
-// Fast mode is twice the rate and unpriced here: a vendor is never asked for it, whichever vendor,
-// and the caller is told. An engine of ours gets the body as sent.
-func TestFastModeIsTakenOffARequestToAVendor(t *testing.T) {
+// Fast mode is twice the rate and US-only inference 1.1 times, both unpriced here: a vendor is never
+// asked for either, whichever vendor, and the caller is told. An engine of ours gets the body as sent.
+func TestAPriceClassFieldIsTakenOffARequestToAVendor(t *testing.T) {
 	for _, tc := range []struct {
 		vendor, raw, want string
 		told              []string
@@ -303,6 +303,10 @@ func TestFastModeIsTakenOffARequestToAVendor(t *testing.T) {
 		{"deepseek", `{"max_tokens":16,"speed":"fast"}`, `{"max_tokens":16}`, []string{"speed=default"}},
 		{"anthropic", `{"max_tokens":16}`, `{"max_tokens":16}`, nil},
 		{"", `{"max_tokens":16,"speed":"fast"}`, `{"max_tokens":16,"speed":"fast"}`, nil},
+		{"anthropic", `{"max_tokens":16,"inference_geo":"us"}`, `{"max_tokens":16}`, []string{"inference_geo=default"}},
+		{"anthropic", `{"max_tokens":16,"inference_geo":"global"}`, `{"max_tokens":16}`, []string{"inference_geo=default"}},
+		{"anthropic", `{"max_tokens":16,"inference_geo":"us","speed":"fast"}`, `{"max_tokens":16}`, []string{"speed=default", "inference_geo=default"}},
+		{"", `{"inference_geo":"us","max_tokens":16}`, `{"inference_geo":"us","max_tokens":16}`, nil},
 	} {
 		body, told := decode(t, tc.raw), []string{}
 		if _, err := (vendorFields{}).Apply(Context{Path: "/v1/messages", Provider: tc.vendor != "", Vendor: tc.vendor, Changed: &told}, body); err != nil {
