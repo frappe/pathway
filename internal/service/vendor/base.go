@@ -61,7 +61,7 @@ func (base) Quirks() []string { return []string{"name_output_cap"} }
 
 // Answered reads what either shape's own vendor puts in its headers, which a compatible front
 // copies: the request id under OpenAI's name or Anthropic's, OpenAI's own timing of the hop, and
-// on a refusal its back-off and the headroom that ran out, under either shape's name.
+// on a refusal its back-off.
 func (base) Answered(status int, header Header) Answer {
 	answer := Answer{UpstreamRID: first(header, "X-Request-Id", "Request-Id")}
 	if ms, err := strconv.Atoi(header.Get("Openai-Processing-Ms")); err == nil {
@@ -69,8 +69,6 @@ func (base) Answered(status int, header Header) Answer {
 	}
 	if status >= 400 {
 		answer.RetryAfter = header.Get("Retry-After")
-		answer.RemainingRequests = first(header, "X-Ratelimit-Remaining-Requests", "Anthropic-Ratelimit-Requests-Remaining")
-		answer.RemainingTokens = first(header, "X-Ratelimit-Remaining-Tokens", "Anthropic-Ratelimit-Tokens-Remaining")
 	}
 	return answer
 }

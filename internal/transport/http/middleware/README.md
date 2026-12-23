@@ -212,9 +212,8 @@ What the vendor said of the hop in its own headers is on the line too, and nowhe
 proxy strips every upstream header a client has no use for before the response goes on.
 `upstream_attempts` is how many times Baseten ran the request on its side
 (`X-Baseten-Model-Prediction-Attempts`); more than 1 is where a slow response went. On a refusal,
-`retry_after` is how long the vendor asked for, and `remaining_requests` / `remaining_tokens`
-which limit ran out (`x-ratelimit-remaining-*`, `anthropic-ratelimit-*-remaining`). `0` or `-`
-from an engine, and from a vendor that sends none.
+`retry_after` is how long the vendor asked for. `0` or `-` from an engine, and from a vendor that
+sends none.
 
 `failure_class` is what went wrong, one name per cause whichever vendor said it
 (`domain.FailureClass`), `-` when nothing did. Read from the vendor's error body when `retry` read
@@ -278,7 +277,7 @@ own in the same log, `msg="attempt"`, under the same `rid`:
 |---|---|
 | `attempt` | which dial failed, from 1; `0` for a model `route` could not place, so nothing was dialled |
 | `model` | the model this attempt was on |
-| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `remaining_requests`, `remaining_tokens`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
+| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
 | `upstream_key` | id of the vendor credential dialled; `-` on an engine |
 | `latency`, `gateway`, `hop` | as on the access line, for this attempt, from when it began; `ttfb_ms` and `respond` absent, the client never received this answer, and `upload_ms` 0, the body having arrived before it |
 | `moved`, `to` | what the request moved to: `key` and the next credential's id, or `model` and the fallback |

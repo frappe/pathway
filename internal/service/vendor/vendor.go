@@ -129,10 +129,6 @@ type Answer struct {
 	UpstreamAttempts int
 	// RetryAfter is the vendor's Retry-After as sent, seconds, on a refusal that carried one.
 	RetryAfter string
-	// RemainingRequests and RemainingTokens are the vendor's rate-limit headroom when it refused:
-	// which of the two ran out on a 429. Blank on an answer, where they would only say how close
-	// the key is, on every line.
-	RemainingRequests, RemainingTokens string
 }
 
 // Request is one attempt's body on its way to the upstream, and what the caller is told of what
