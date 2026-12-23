@@ -165,22 +165,18 @@ func TestTheAliasServesADialectFilteredAnthropicModelList(t *testing.T) {
 	}
 }
 
-// Root serves no dialect: a data path there is refused before any stage runs, pointing the
-// client at the base its path belongs under, and nothing is dialled.
-func TestRootSendsEachDialectToItsBase(t *testing.T) {
-	for path, base := range map[string]string{
-		"/v1/messages":         "/anthropic",
-		"/v1/messages/":        "/anthropic",
-		"/v1/chat/completions": "/openai",
-		"/v1/embeddings":       "/openai",
-	} {
+// Root serves no dialect: a data path there is refused before any stage runs, key or no key,
+// naming both bases, and nothing is dialled.
+func TestRootNamesBothBases(t *testing.T) {
+	for _, path := range []string{"/v1/", "/v1/messages", "/v1/chat/completions", "/v1/embeddings"} {
 		f := providerFixtureAnswering(t, jsonEngine(anthropicMessage))
-		resp := f.post(path, `{"model":"anthropic/claude-4-5","max_tokens":16,"messages":[]}`)
+		resp := httptest.NewRecorder()
+		f.handler.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, path, nil))
 		if resp.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", path, resp.Code)
 		}
-		if !strings.Contains(resp.Body.String(), base+path) {
-			t.Errorf("%s: the refusal must name where the client belongs: %s", path, resp.Body)
+		if body := resp.Body.String(); !strings.Contains(body, "/openai/v1,") || !strings.Contains(body, "/anthropic") {
+			t.Errorf("%s: the refusal must name both bases: %s", path, resp.Body)
 		}
 		if f.seen.path != "" {
 			t.Errorf("%s was dialled upstream", path)
