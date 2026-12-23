@@ -141,7 +141,6 @@ func logAttempt(deps Deps, r *http.Request, state *State, started time.Time, rea
 		slog.String("reason", reason),
 		slog.String("cut", or(state.Outcome.Cut, "-")),
 		slog.String("failure_class", or(state.Outcome.Class, "-")),
-		slog.Float64("rt", time.Since(started).Seconds()),
 		slog.String("moved", moved),
 		slog.String("to", to),
 	}

@@ -59,6 +59,8 @@ func run() error {
 		return err
 	}
 	defer closeLogs()
+	// On every access line: which build served it is not otherwise in the shipped logs.
+	log.Access = log.Access.With("version", version)
 	slog.SetDefault(log.Process)
 
 	live, err := config.Open(cfg.ConfigPath, config.Defaults(), log.Process)

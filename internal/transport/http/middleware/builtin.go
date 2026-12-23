@@ -97,15 +97,7 @@ func newAccessLog(deps Deps) (Middleware, error) {
 					slog.String("path", r.URL.Path),
 					slog.Int("status", recorder.status),
 					slog.Int64("bytes", recorder.written),
-					slog.Float64("rt", time.Since(state.Started).Seconds()),
-				}
-				// ttft is an upstream measurement — the wait for the first byte an engine or vendor
-				// sent back. On a request the gateway answered itself (a model list, a health check,
-				// a refusal) it would only repeat rt, so it is left off the line.
-				if state.Decision.EngineURL() != "" {
-					attrs = append(attrs, slog.Float64("ttft", recorder.ttft(state.Started)))
-				}
-				attrs = append(attrs,
+					slog.String("user_agent", or(r.UserAgent(), "-")),
 					slog.Int("attempts", state.Attempts),
 					slog.String("key", or(state.Identity.Prefix(), "-")),
 					slog.String("team", or(state.Identity.Key.Team, "-")),
@@ -125,7 +117,8 @@ func newAccessLog(deps Deps) (Middleware, error) {
 					slog.String("reason", or(state.DeniedReason, state.Outcome.Reason)),
 					slog.String("cut", or(state.Outcome.Cut, "-")),
 					slog.String("failure_class", or(state.Outcome.Class, "-")),
-				)
+				}
+				attrs = append(attrs, counts(state, r)...)
 				attrs = append(attrs, timing(state, state.Started, recorder.firstByte)...)
 				if len(state.Meta) > 0 {
 					attrs = append(attrs, metaGroup(state.Meta))
@@ -143,6 +136,30 @@ func newAccessLog(deps Deps) (Middleware, error) {
 			next.ServeHTTP(recorder, r)
 		})
 	}, nil
+}
+
+// counts is the request by size: its body's bytes as the client sent them (an upload's is the
+// whole form's, -1 when chunked), whether that body asked for a stream (a non-boolean reads
+// false), and the tokens the upstream reported. Each is absent when there was nothing to read it
+// from: no body, no usage line.
+func counts(state *State, r *http.Request) []slog.Attr {
+	var attrs []slog.Attr
+	switch {
+	case state.Raw != nil:
+		attrs = append(attrs, slog.Int("request_bytes", len(state.Raw)))
+	case state.Form != nil:
+		attrs = append(attrs, slog.Int64("request_bytes", r.ContentLength))
+	}
+	if state.Body != nil {
+		var stream bool
+		_ = sonic.Unmarshal(state.Body["stream"], &stream)
+		attrs = append(attrs, slog.Bool("stream", stream))
+	}
+	if usage, ok := domain.ParseSplitUsage([]byte(state.Outcome.UsageStart), []byte(state.Outcome.Usage)); ok {
+		attrs = append(attrs, slog.Group("tokens",
+			slog.Int("prompt", usage.Prompt), slog.Int("completion", usage.Completion), slog.Int("cached", usage.Cached)))
+	}
+	return attrs
 }
 
 // metaGroup is the caller's tags as one `meta` object, keys sorted so equal tags log alike.
@@ -763,38 +780,47 @@ func (s *statusRecorder) Write(p []byte) (int, error) {
 
 // gatewayPhases are the stages that do work on a request, in chain order, each named on the line
 // when the request reached it. Every other stage, and the glue between stages, is `other`.
-var gatewayPhases = []string{"ingressauth", "pick", "auth", "quota", "body", "route", "fallback", "retry", "transform", "upstreamauth"}
+var gatewayPhases = []string{"ingressauth", "pick", "auth", "quota", "route", "fallback", "retry", "transform", "upstreamauth"}
 
 // timing is where the request's time went, in three groups. `latency` splits the total into the
-// gateway's and the upstream's. `gateway` names the stages that did work, `respond` for the
-// gateway's own handling between the upstream's first byte and the client's, and `other` for every
-// stage and gap not named. `hop` is the upstream hop's legs (`upstream` is taken: the target URL). `started` is the request's on the access
-// line and the attempt's on its own; clientFirstByte is zero on an attempt line, whose answer the
-// client never received, which leaves `ttfb_ms` and `respond` off it.
+// client's upload, the gateway's and the upstream's. `gateway` names the stages that did work,
+// `respond` for the gateway's own handling between the upstream's first byte and the client's, and
+// `other` for every stage and gap not named. `hop` is the upstream hop's legs (`upstream` is taken:
+// the target URL). `started` is the request's on the access line and the attempt's on its own;
+// clientFirstByte is zero on an attempt line, whose answer the client never received, which leaves
+// `ttfb_ms` and `respond` off it.
 func timing(state *State, started, clientFirstByte time.Time) []slog.Attr {
-	// Only the handler was reached below accesslog — the listener's own routes: a probe, an admin
-	// call, a host-mismatch 404 — and nothing was dialled: no time to account for, so no groups
-	// rather than zeros on every probe. A line through the data chain always has drain's mark.
-	if _, bare := state.Entered["handler"]; bare && len(state.Entered) == 1 && state.Outcome.Hop == nil {
-		return nil
-	}
 	now := time.Now()
 	total := now.Sub(started)
+	// Only the handler was reached below accesslog — the listener's own routes: a probe, an admin
+	// call, a host-mismatch 404 — and nothing was dialled: no shares to split, so the total alone
+	// rather than zeros on every probe. A line through the data chain always has drain's mark.
+	if _, bare := state.Entered["handler"]; bare && len(state.Entered) == 1 && state.Outcome.Hop == nil {
+		return []slog.Attr{slog.Group("latency", slog.Float64("total_ms", ms(total)))}
+	}
 	var legs proxy.Legs
 	if state.Outcome.Hop != nil {
 		legs = state.Outcome.Hop.Legs()
 	}
+	own := stageTimes(state, now)
+	// The body stage is the wait for the client's upload, nobody's share but the client's. An
+	// attempt began after it.
+	var upload time.Duration
+	if at, reached := state.Entered["body"]; reached && !at.Before(started) {
+		upload = own["body"]
+	}
 	// respond is the gateway's own, between the upstream's first body byte and the client's. It
-	// falls inside the hop's span, so it comes out of the upstream's share: the two shares sum.
+	// falls inside the hop's span, so it comes out of the upstream's share: the shares sum.
 	var respond time.Duration
 	if !clientFirstByte.IsZero() && !legs.First.IsZero() {
 		respond = max(clientFirstByte.Sub(legs.First), 0)
 	}
 	upstream := max(legs.Total-respond, 0)
-	gateway := max(total-upstream, 0)
+	gateway := max(total-upstream-upload, 0)
 
 	latency := []any{
 		slog.Float64("total_ms", ms(total)),
+		slog.Float64("upload_ms", ms(upload)),
 		slog.Float64("gateway_ms", ms(gateway)),
 		slog.Float64("upstream_ms", ms(upstream)),
 	}
@@ -808,25 +834,6 @@ func timing(state *State, started, clientFirstByte time.Time) []slog.Attr {
 		latency = append(latency, slog.String("vendor_ms", "-"))
 	}
 
-	// A stage's own time runs from when the request reached it to when it reached the next; the
-	// last one reached runs to now.
-	type mark struct {
-		name string
-		at   time.Time
-	}
-	marks := make([]mark, 0, len(state.Entered))
-	for name, at := range state.Entered {
-		marks = append(marks, mark{name, at})
-	}
-	slices.SortFunc(marks, func(a, b mark) int { return a.at.Compare(b.at) })
-	own := make(map[string]time.Duration, len(marks))
-	for i, m := range marks {
-		end := now
-		if i+1 < len(marks) {
-			end = marks[i+1].at
-		}
-		own[m.name] = end.Sub(m.at)
-	}
 	var named time.Duration
 	phases := make([]any, 0, len(gatewayPhases)+2)
 	for _, name := range gatewayPhases {
@@ -857,12 +864,27 @@ func timing(state *State, started, clientFirstByte time.Time) []slog.Attr {
 // number rather than as scientific notation.
 func ms(d time.Duration) float64 { return math.Round(float64(d.Microseconds())) / 1000 }
 
-// ttft is seconds to the first body byte, 0 when nothing was ever written.
-func (s *statusRecorder) ttft(started time.Time) float64 {
-	if s.firstByte.IsZero() {
-		return 0
+// stageTimes is each stage's own time: from when the request reached it to when it reached the
+// next, the last one reached running to now.
+func stageTimes(state *State, now time.Time) map[string]time.Duration {
+	type mark struct {
+		name string
+		at   time.Time
 	}
-	return s.firstByte.Sub(started).Seconds()
+	marks := make([]mark, 0, len(state.Entered))
+	for name, at := range state.Entered {
+		marks = append(marks, mark{name, at})
+	}
+	slices.SortFunc(marks, func(a, b mark) int { return a.at.Compare(b.at) })
+	own := make(map[string]time.Duration, len(marks))
+	for i, m := range marks {
+		end := now
+		if i+1 < len(marks) {
+			end = marks[i+1].at
+		}
+		own[m.name] = end.Sub(m.at)
+	}
+	return own
 }
 
 // Unwrap lets net/http find the underlying writer for Flush and Hijack. Without it, wrapping the

@@ -95,9 +95,6 @@ func TestListingModelsLeavesAnAccessLine(t *testing.T) {
 	if line["key"] != "abc123" {
 		t.Errorf("key = %v — the handler authenticates inline, so it must attribute the line itself", line["key"])
 	}
-	if _, present := line["ttft"]; present {
-		t.Error("ttft on a gateway-answered line — it is an upstream measurement and would only repeat rt")
-	}
 }
 
 // No key is a 401, as on the inference path: a list answered anyway hides a client that forgot its key.
@@ -184,9 +181,6 @@ func TestAChainedRequestLogsExactlyOnce(t *testing.T) {
 	}
 	if lines[0]["key"] != "abc123" || lines[0]["team"] != "test-team" || lines[0]["model"] != "qwen3-4b" {
 		t.Errorf("line = %v — the outer accesslog must still see what the chain resolved", lines[0])
-	}
-	if _, present := lines[0]["ttft"]; !present {
-		t.Error("no ttft on a proxied line — the one place it measures something rt does not")
 	}
 }
 
