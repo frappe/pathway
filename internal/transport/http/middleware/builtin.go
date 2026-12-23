@@ -112,8 +112,6 @@ func newAccessLog(deps Deps) (Middleware, error) {
 					slog.Int("upstream_status", state.Outcome.Status),
 					slog.Int("upstream_attempts", state.Outcome.UpstreamAttempts),
 					slog.String("retry_after", or(state.Outcome.RetryAfter, "-")),
-					slog.String("remaining_requests", or(state.Outcome.RemainingRequests, "-")),
-					slog.String("remaining_tokens", or(state.Outcome.RemainingTokens, "-")),
 					slog.String("reason", or(state.DeniedReason, state.Outcome.Reason)),
 					slog.String("cut", or(state.Outcome.Cut, "-")),
 					slog.String("failure_class", or(state.Outcome.Class, "-")),
