@@ -150,7 +150,7 @@ func (s *Server) DataHandler(chain []string) (http.Handler, error) {
 	mux.Handle("/anthropic/v1/models", drain(http.HandlerFunc(modelListIsGetOnly)))
 	mux.Handle("/anthropic/", s.surface("/anthropic", domain.DialectAnthropic, servesAnthropic, &s.chain))
 	// Root holds only the gateway's own answers: the holder's credit as this store counts it, and
-	// the banner. A vendor path at root is sent to its base.
+	// the banner. A vendor path at root is told the two bases.
 	mux.Handle("GET /v1/key/balance", drain(http.HandlerFunc(s.handleKeyBalance)))
 	mux.Handle("/v1/", http.HandlerFunc(rootRefusal))
 	mux.Handle("GET /{$}", drain(http.HandlerFunc(root)))
@@ -159,14 +159,10 @@ func (s *Server) DataHandler(chain []string) (http.Handler, error) {
 	return s.logged(mux), nil
 }
 
-// rootRefusal answers a data path at root: nothing is served there, so the caller is sent to the
-// base its path belongs under.
-func rootRefusal(w http.ResponseWriter, r *http.Request) {
-	base, client := "/openai", "OpenAI"
-	if domain.PathDialect(r.URL.Path) == domain.DialectAnthropic {
-		base, client = "/anthropic", "Anthropic"
-	}
-	respond.Error(w, http.StatusNotFound, "no such path at root; "+client+" clients use "+base+r.URL.Path)
+// rootRefusal answers a data path at root: nothing is served there, so the caller is told the
+// base each dialect's clients are configured with.
+func rootRefusal(w http.ResponseWriter, _ *http.Request) {
+	respond.Error(w, http.StatusNotFound, "no such path at root; OpenAI clients use /openai/v1, Anthropic clients use /anthropic")
 }
 
 // The OpenAI surface is open — engines of ours answer embeddings, audio and realtime on that
