@@ -120,19 +120,15 @@ type Header interface{ Get(name string) string }
 type Answer struct {
 	// UpstreamRID is the upstream's own request id: what a ticket to a vendor quotes.
 	UpstreamRID string
-	// UpstreamMS is the hop as the vendor timed it: what of ttft was the vendor's, the rest being
+	// UpstreamMS is the hop as the vendor timed it: what of the wait for the first byte was the vendor's, the rest being
 	// the wire and the gateway. UpstreamTimed says the vendor sent one, so its 0 is told from none.
 	UpstreamMS    int
 	UpstreamTimed bool
 	// UpstreamAttempts is how many times the vendor ran the request on its side: more than 1 is
-	// where a slow ttft went. 0 from one that does not say.
+	// where a slow first byte went. 0 from one that does not say.
 	UpstreamAttempts int
 	// RetryAfter is the vendor's Retry-After as sent, seconds, on a refusal that carried one.
 	RetryAfter string
-	// RemainingRequests and RemainingTokens are the vendor's rate-limit headroom when it refused:
-	// which of the two ran out on a 429. Blank on an answer, where they would only say how close
-	// the key is, on every line.
-	RemainingRequests, RemainingTokens string
 }
 
 // Request is one attempt's body on its way to the upstream, and what the caller is told of what

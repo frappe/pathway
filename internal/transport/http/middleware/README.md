@@ -212,9 +212,8 @@ What the vendor said of the hop in its own headers is on the line too, and nowhe
 proxy strips every upstream header a client has no use for before the response goes on.
 `upstream_attempts` is how many times Baseten ran the request on its side
 (`X-Baseten-Model-Prediction-Attempts`); more than 1 is where a slow response went. On a refusal,
-`retry_after` is how long the vendor asked for, and `remaining_requests` / `remaining_tokens`
-which limit ran out (`x-ratelimit-remaining-*`, `anthropic-ratelimit-*-remaining`). `0` or `-`
-from an engine, and from a vendor that sends none.
+`retry_after` is how long the vendor asked for. `0` or `-` from an engine, and from a vendor that
+sends none.
 
 `failure_class` is what went wrong, one name per cause whichever vendor said it
 (`domain.FailureClass`), `-` when nothing did. Read from the vendor's error body when `retry` read
@@ -235,11 +234,21 @@ status carries which fact:
 | `caller_fault` | the request itself was refused: a 400/409/413/415/422 with an error body | the vendor's answer, as sent |
 | `unknown` | a 4xx carrying nothing recognised — an HTML 404 from a proxy in the way | the vendor's answer, as sent |
 
+How big the request was is on the line too, each field absent when there was nothing to read it
+from. `request_bytes` is the body as the client sent it (an upload's is the whole form's, `-1` when
+chunked), what the payload line calls `prompt_bytes`. `stream` is whether that body asked for a
+streamed answer. `tokens` is what the upstream reported, `prompt`, `completion` and `cached`: the
+counts as read off its usage line, not the usage record's, which adds the passes a vendor bills
+apart and lands each count under the pricing's counter. A stream cut before its usage line has no
+`tokens`. `user_agent` is the client's own, `-` when it sent none, and `version` is the build that
+served the request.
+
 Where the time went is on the line as three groups, in milliseconds, none of which reaches the
-client. `latency` is the split: `total_ms` = `gateway_ms` + `upstream_ms`, with `ttfb_ms` the
-client's first byte (what `ttft` is in seconds) and `vendor_ms` the hop as the vendor's own clock
+client. `latency` is the split: `total_ms` = `upload_ms` + `gateway_ms` + `upstream_ms`, with
+`upload_ms` the `body` stage (the wait for the client's body, and its decode), `ttfb_ms` the
+client's first byte and `vendor_ms` the hop as the vendor's own clock
 had it (`openai-processing-ms`, `-` from one that sends none). `gateway` is our share by stage —
-`auth`, `quota`, `body`, `route` (its capacity wait included), `fallback` and `retry` (holding the
+`auth`, `quota`, `route` (its capacity wait included), `fallback` and `retry` (holding the
 attempts they discarded, each of which has an attempt line), `transform`, `upstreamauth` — then
 `respond`, ours between the upstream's first body byte and the client's, and `other`, every stage
 and gap not named; the named phases and `other` sum to `gateway_ms`. A stage the request never reached is absent. `hop` is the upstream hop as
@@ -251,7 +260,7 @@ a stream, a few on a unary answer) and `gap_max` (the longest silence between tw
 stream that stalled short of the read timeout shows `gap_max` near `stream` with few `chunks`; one
 the timeout cut shows `gap_max` at about the timeout with `cut=upstream_idle`. The group is absent
 when nothing was dialled, and `latency.upstream_ms` is 0. A line that ran no stage and dialled
-nothing — a health probe, an admin call — carries none of the three.
+nothing — a health probe, an admin call — carries `latency.total_ms` alone.
 
 A caller tags its own requests with `X-Grove-Metadata: app=hrms, trace=7f3a-91`, and the tags land
 on the access line as `meta: {"app": "hrms", "trace": "7f3a-91"}`: which app spent a key several
@@ -268,10 +277,9 @@ own in the same log, `msg="attempt"`, under the same `rid`:
 |---|---|
 | `attempt` | which dial failed, from 1; `0` for a model `route` could not place, so nothing was dialled |
 | `model` | the model this attempt was on |
-| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `remaining_requests`, `remaining_tokens`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
+| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
 | `upstream_key` | id of the vendor credential dialled; `-` on an engine |
-| `latency`, `gateway`, `hop` | as on the access line, for this attempt, from when it began; `ttfb_ms` and `respond` absent, the client never received this answer |
-| `rt` | seconds this attempt took |
+| `latency`, `gateway`, `hop` | as on the access line, for this attempt, from when it began; `ttfb_ms` and `respond` absent, the client never received this answer, and `upload_ms` 0, the body having arrived before it |
 | `moved`, `to` | what the request moved to: `key` and the next credential's id, or `model` and the fallback |
 
 A request that dialled three times is two `attempt` lines and one `access` line. A fallback passed

@@ -212,11 +212,11 @@ type header map[string]string
 
 func (h header) Get(name string) string { return h[name] }
 
-// What a vendor says of the hop is read under the names that vendor uses. Headroom is kept on a
-// refusal only. An engine has nothing to say.
+// What a vendor says of the hop is read under the names that vendor uses. An engine has nothing
+// to say.
 func TestAVendorsAccountOfTheHopIsReadUnderItsOwnNames(t *testing.T) {
 	sent := header{"X-Request-Id": "theirs", "Openai-Processing-Ms": "123", "X-Baseten-Model-Prediction-Attempts": "2",
-		"Retry-After": "7", "X-Ratelimit-Remaining-Requests": "0", "Anthropic-Ratelimit-Tokens-Remaining": "15000"}
+		"Retry-After": "7"}
 	for _, tc := range []struct {
 		name   string
 		v      Vendor
@@ -224,8 +224,7 @@ func TestAVendorsAccountOfTheHopIsReadUnderItsOwnNames(t *testing.T) {
 		want   Answer
 	}{
 		{"an unmet vendor answering", Default, 200, Answer{UpstreamRID: "theirs", UpstreamMS: 123, UpstreamTimed: true}},
-		{"an unmet vendor refusing", Default, 429, Answer{UpstreamRID: "theirs", UpstreamMS: 123, UpstreamTimed: true,
-			RetryAfter: "7", RemainingRequests: "0", RemainingTokens: "15000"}},
+		{"an unmet vendor refusing", Default, 429, Answer{UpstreamRID: "theirs", UpstreamMS: 123, UpstreamTimed: true, RetryAfter: "7"}},
 		{"baseten", For("baseten"), 200, Answer{UpstreamRID: "theirs", UpstreamMS: 123, UpstreamTimed: true, UpstreamAttempts: 2}},
 		{"an engine of ours", Engine, 429, Answer{}},
 	} {

@@ -42,7 +42,7 @@ type Outcome struct {
 	UsageStart string
 	// Answer is the vendor's own account of the hop, as its type reads it off the response
 	// headers (vendor.Answered): its request id, its timing, its retries, and on a refusal its
-	// back-off and headroom. Blank on our engines, which run without them.
+	// back-off. Blank on our engines, which run without them.
 	vendor.Answer
 	// Deployment is the placement an ingress chose, off its response header: the access line's
 	// `engine`. Blank on a direct route, where the gateway already knows.
