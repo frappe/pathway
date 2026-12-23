@@ -21,8 +21,8 @@ func group(t *testing.T, line map[string]any, name string) map[string]any {
 	return g
 }
 
-// Where a request's time went is on its access line in three groups: the split between the gateway
-// and the upstream, the gateway's share by stage, the hop's legs. A refusal above the proxy has the
+// Where a request's time went is on its access line in three groups: the split between the client's
+// upload, the gateway and the upstream, the gateway's share by stage, the hop's legs. A refusal above the proxy has the
 // stages up to the one that refused, and no hop.
 func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 	f := providerFixtureAnswering(t, func(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +42,9 @@ func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 	}
 	latency := group(t, line, "latency")
 	total, gateway, upstream := latency["total_ms"].(float64), latency["gateway_ms"].(float64), latency["upstream_ms"].(float64)
-	if math.Abs(total-(gateway+upstream)) > 0.002 || upstream < 20 || gateway <= 0 {
-		t.Errorf("latency = %v, want total = gateway + upstream with the upstream's 20ms", latency)
+	upload, uploaded := latency["upload_ms"].(float64)
+	if !uploaded || math.Abs(total-(upload+gateway+upstream)) > 0.002 || upstream < 20 || gateway <= 0 {
+		t.Errorf("latency = %v, want total = upload + gateway + upstream with the upstream's 20ms", latency)
 	}
 	if ttfb, _ := latency["ttfb_ms"].(float64); ttfb < 20 || ttfb > total {
 		t.Errorf("latency.ttfb_ms = %v, want between the upstream's 20ms and the total", latency["ttfb_ms"])
@@ -53,7 +54,7 @@ func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 	}
 	stages := group(t, line, "gateway")
 	var named float64
-	for _, name := range []string{"auth", "quota", "body", "route", "fallback", "retry", "transform", "upstreamauth", "respond", "other"} {
+	for _, name := range []string{"auth", "quota", "route", "fallback", "retry", "transform", "upstreamauth", "respond", "other"} {
 		seconds, ok := stages[name].(float64)
 		if !ok || seconds < 0 {
 			t.Errorf("gateway.%s = %v, want a duration", name, stages[name])
@@ -67,6 +68,9 @@ func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 		if _, present := stages[name]; present {
 			t.Errorf("gateway.%s present; plumbing belongs in other", name)
 		}
+	}
+	if _, present := stages["body"]; present {
+		t.Error("gateway.body present; the wait for the client's body is latency.upload_ms")
 	}
 	hop := group(t, line, "hop")
 	if hop["reused"] != false {
@@ -136,6 +140,9 @@ func TestAnAttemptLineHasItsOwnTiming(t *testing.T) {
 	if _, present := group(t, attempt, "latency")["ttfb_ms"]; present {
 		t.Error("attempt latency.ttfb_ms present for an answer the client never received")
 	}
+	if upload := group(t, attempt, "latency")["upload_ms"]; upload != float64(0) {
+		t.Errorf("attempt latency.upload_ms = %v; the body arrived before the attempt began", upload)
+	}
 	request := lines[1]
 	if retry, _ := group(t, request, "gateway")["retry"].(float64); retry < 20 {
 		t.Errorf("gateway.retry = %v, want the losing attempt charged to it", retry)
@@ -167,8 +174,8 @@ func TestAGatewayAnsweredLineHasNoHop(t *testing.T) {
 }
 
 // A line the listener answered outside the chain — a health probe — ran no stage and dialled
-// nothing, so it says nothing of where the time went: no groups rather than zeros, every 15s.
-func TestAProbeLineHasNoTiming(t *testing.T) {
+// nothing, so it has its total and no split: no zeros, every 15s.
+func TestAProbeLineHasItsTotalAlone(t *testing.T) {
 	f := newFixture(t, jsonEngine(`{}`))
 	access := &bytes.Buffer{}
 	listener, err := newServer(t, f.store, config.Config{}, 0, func(s *Services) {
@@ -180,9 +187,51 @@ func TestAProbeLineHasNoTiming(t *testing.T) {
 	listener.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
 	line := jsonLine(t, access)
-	for _, group := range []string{"latency", "gateway", "hop"} {
+	if latency := group(t, line, "latency"); len(latency) != 1 || latency["total_ms"] == nil {
+		t.Errorf("latency = %v, want total_ms alone", latency)
+	}
+	for _, group := range []string{"gateway", "hop"} {
 		if _, present := line[group]; present {
 			t.Errorf("%s = %v on a probe that ran no stage", group, line[group])
+		}
+	}
+}
+
+// What the caller asked for and what the upstream counted are on the line: the body's size, whether
+// a stream was asked for, the reported tokens, the client's user agent. The seconds fields are gone, their
+// milliseconds being in `latency`.
+func TestTheAccessLineSaysWhatWasAskedAndCounted(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{`+usageObject+`}`))
+	access := captureAccess(t, f)
+	body := `{"model":"qwen3-4b","messages":[],"stream":true}`
+	if resp := f.post("/openai/v1/chat/completions", body, "User-Agent", "probe/1.0"); resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", resp.Code, resp.Body)
+	}
+	line := jsonLine(t, access)
+	if line["stream"] != true || line["user_agent"] != "probe/1.0" || line["request_bytes"] != float64(len(body)) {
+		t.Errorf("stream = %v, user_agent = %v, request_bytes = %v", line["stream"], line["user_agent"], line["request_bytes"])
+	}
+	tokens := group(t, line, "tokens")
+	if tokens["prompt"] != float64(100) || tokens["completion"] != float64(20) || tokens["cached"] != float64(80) {
+		t.Errorf("tokens = %v, want what the upstream reported", tokens)
+	}
+	for _, gone := range []string{"rt", "ttft"} {
+		if _, present := line[gone]; present {
+			t.Errorf("%s still on the line; latency has it in milliseconds", gone)
+		}
+	}
+
+	access = captureAccess(t, f)
+	if resp := f.post("/openai/v1/chat/completions", `{"model":"qwen3-4b","messages":[]}`, "Authorization", "Bearer nope"); resp.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.Code)
+	}
+	line = jsonLine(t, access)
+	if _, present := line["tokens"]; present {
+		t.Errorf("tokens = %v on a request no upstream answered", line["tokens"])
+	}
+	for _, unread := range []string{"stream", "request_bytes"} {
+		if _, present := line[unread]; present {
+			t.Errorf("%s = %v on a request refused before its body was read", unread, line[unread])
 		}
 	}
 }
