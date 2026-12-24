@@ -4,6 +4,8 @@ package admission
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
@@ -27,10 +29,37 @@ type Service struct {
 	limits repository.Limits
 	// Now is the clock the limit windows are read off. A field so a test can move it.
 	Now func() time.Time
+
+	// sessions is the realtime sessions each team holds open through this gateway.
+	// ponytail: counted in this process, so a geography running two gateways allows the cap on
+	// each. Count in the store, under a lease a dead gateway cannot hold, once one runs two.
+	sessionsMu sync.Mutex
+	sessions   map[string]int64
 }
 
 func New(keys repository.Keys, groups repository.Groups, limits repository.Limits) *Service {
-	return &Service{keys: keys, groups: groups, limits: limits, Now: time.Now}
+	return &Service{keys: keys, groups: groups, limits: limits, Now: time.Now, sessions: map[string]int64{}}
+}
+
+// OpenSession counts a realtime session the key's team opens, and hands back what counts it
+// closed. A team already holding its MaxRealtimeSessions open is refused with a 429: nothing says
+// when one will close, so it names no Retry-After. Every session is counted, capped or not, so a
+// cap pushed later holds against the ones already open.
+func (s *Service) OpenSession(id Identity) (closed func(), err error) {
+	team, ceiling := id.Key.Team, id.Key.MaxRealtimeSessions
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if ceiling > 0 && s.sessions[team] >= ceiling {
+		return nil, domain.Deny(429, fmt.Sprintf("realtime session limit reached: %d open at once", ceiling))
+	}
+	s.sessions[team]++
+	return func() {
+		s.sessionsMu.Lock()
+		defer s.sessionsMu.Unlock()
+		if s.sessions[team]--; s.sessions[team] <= 0 {
+			delete(s.sessions, team)
+		}
+	}, nil
 }
 
 // Admit counts this request against the limits that hold for the key on model — its team's on

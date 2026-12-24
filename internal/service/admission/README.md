@@ -6,7 +6,7 @@ groups' grants are unioned into one before the gates run, so every gate reads on
 
 **The key is the policy; the team is the verdict.** Everything that is the key's — models,
 geography, its own rate limits, and the cap it spends against — sits on the key. What is the
-team's — `limited` (its balance is spent), `log_payloads`, and the rate limits a key with none of its own runs under — sits on `team:<Central
+team's — `limited` (its balance is spent), `log_payloads`, the cap on realtime sessions open at once, and the rate limits a key with none of its own runs under — sits on `team:<Central
 Team>`, one record however many keys the team holds, so suspending a team is one write. The cap and
 its counter stay on the key: a key lives on one geography's store, that store holds the key's whole
 cap and counts all its spend, so the gate is exact however many other keys the team holds
@@ -108,3 +108,21 @@ Scope: the counters live in this gateway's store, so a limit is exact across eve
 it and separate on a gateway with its own Redis. The limit store failing is a 503 for a key with
 limits; one without never reads it. A push carrying a limit this binary cannot read is refused 400,
 naming the key.
+
+## Realtime sessions open at once
+
+`max_realtime_sessions` on the team's record caps how many realtime sessions its keys hold open
+together, every key and model counted as one; 0 or absent is no cap. `modelaccess` checks it on a
+WebSocket upgrade, after the grant and before the rate limits, so a connect refused here counts as
+no request. Past the cap the handshake itself is answered 429 `realtime session limit reached: 5
+open at once`, with no `Retry-After`: nothing says when a session will close. The slot is given
+back when the session ends, however it ends, a refused upstream handshake included.
+
+Every session is counted, capped or not, so a cap pushed later holds against the sessions already
+open; it closes none of them. The connect rate is the rate limits' business: a connect is one
+request on the model.
+
+Scope: the count is this process's own (`Service.OpenSession`), not the store's. A restart drops
+its sessions and their counts together, so nothing leaks; a geography running two gateways allows
+the cap on each. An idle session holds its slot until it closes or reaches
+`realtime_max_duration`.

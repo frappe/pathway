@@ -3,6 +3,7 @@ package http
 import (
 	"bufio"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -391,5 +392,46 @@ func TestAProviderRealtimeRouteRewritesModelPreservesQueryAndMeters(t *testing.T
 	}
 	if day := waitDayUsage(t, store); day["audio_seconds"] == "" || day["audio_seconds"] == "0" {
 		t.Fatalf("provider realtime session was not metered: %v", day)
+	}
+}
+
+// The team's cap on sessions open at once refuses the handshake itself, and counts no request; a
+// session that ends, however it ends, gives its slot back.
+func TestARealtimeUpgradePastTheTeamsSessionCapIsRefused(t *testing.T) {
+	store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
+	store.Teams["test-team"] = domain.TeamRecord{
+		MaxRealtimeSessions: 1,
+		Limits:              []domain.Limit{{Metric: domain.LimitRequests, Window: "1d", Value: 2}},
+	}
+	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0))
+	t.Cleanup(front.Close)
+
+	resp, _, first := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		first.Close()
+		t.Fatalf("first session: status = %d, want 101", resp.StatusCode)
+	}
+	for range 3 {
+		resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+		body, _ := io.ReadAll(resp.Body)
+		conn.Close()
+		if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "realtime session limit reached: 1 open at once") {
+			first.Close()
+			t.Fatalf("a session past the cap: status = %d, body = %s", resp.StatusCode, body)
+		}
+	}
+
+	// The refusals counted no request: the second of the day's two is still there to take.
+	first.Close()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		conn.Close()
+		if resp.StatusCode == http.StatusSwitchingProtocols {
+			return
+		}
+		if !strings.Contains(string(body), "realtime session limit") || time.Now().After(deadline) {
+			t.Fatalf("after the first session closed: status = %d, body = %s", resp.StatusCode, body)
+		}
 	}
 }
