@@ -422,7 +422,9 @@ gh workflow run release.yml -f ref=dialect -f tag=dialect-2026-09-15   # add -R 
 ```
 
 It builds `ref`, creates `tag` on that commit, and publishes the same assets as a pre-release (pass
-`-f prerelease=false` to let it become Latest). In Grove, set **Pathway Release** and **Pathway Repo**
+`-f prerelease=false` to let it become Latest). `-f delete_previous=true` then deletes the release
+published before it, of the same kind (pre-release or not), and leaves its tag: for a release that
+must not be pinned. A tag push never deletes one. In Grove, set **Pathway Release** and **Pathway Repo**
 in Grove Settings, then create a **Pathway Update**, tick Gateways and/or Ingresses, and Start: it
 deploys each server in turn and stops at the first failure. A fork must enable Actions once, and its
 releases must be public: boxes download them unauthenticated.
