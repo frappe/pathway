@@ -69,21 +69,28 @@ until Grove sets one; Grove keeps Σ caps within the team's tier limit. `spent:<
 Redis's own counter for the UTC month: every metered request moves this month's field, a push
 never does, and only `spend-adjust` corrects it. A new
 month is a field not yet written, which reads 0, so nothing resets and nothing runs at midnight;
-earlier months' fields stay behind (about 20 bytes a key a month) and nothing reads them.
+earlier months' fields stay behind (about 20 bytes a key a month) and nothing gates on them.
 
 The counter is in `spend:<key prefix>`, a record no push writes or deletes. A key whose secret was
 rotated arrives under its new hash with the same prefix while the old hash's record is pruned, so
 it counts on from what it spent, and the old secret resolves nothing from that push on. A spend
 record outlives its key (about 100 bytes a revoked key). The key's own record holds the same
-`spent:` fields, from before `spend:` existed: a charge and an adjustment move both, every read
-takes the larger, and at start the gateway raises each spend record to its key record's fields
-(`CarrySpend`), never lowering one. A build from before the split therefore comes back to whole
-counters, and what it counts on a shared store still gates the key.
+`spent:` fields, from before `spend:` existed: a charge and an adjustment move both, and every read
+takes the larger. A build from before the split therefore comes back to whole counters, except for
+a key rotated since, whose new record counts from the rotation; and what that build counts on a
+shared store still gates the key. `POST /grove-admin/spend-carry` raises each spend record to its
+key record's fields, never lowering one: the one-off that brings the old counters across, which a
+key needs before its first rotation. It answers 409 unless the box is in maintenance with no
+request in flight, so nothing from before the split is still charging the key records. While both
+are read, a correction below zero on one of them is hidden by the other: the key is gated early,
+never late.
 `budget_window` picks the field: `month` (or blank) is the above; `total` lands and reads every
 spend under the one field `spent:total`, which never turns over, so a key capped for life (a trial
 key) stays spent once spent. The accrue and adjust scripts read the window off the record, so a
 spooled line replayed after a push lands where the key now counts; a push naming a window this
-binary cannot gate is refused whole (400). This
+binary cannot gate is refused whole (400). A charge names the key by its hash, so one still running
+or spooled when its secret is rotated finds no record and is metered but not counted against the
+cap. This
 box's balance for the key is `budget − spent`; Grove keeps the team's own from the pulled usage and
 audits the two every pull. `spent >= budget` → 402 `credit balance
 exhausted`, or its team's `cap_message` when the push carried one (`billing_error` on the Anthropic

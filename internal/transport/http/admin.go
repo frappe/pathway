@@ -413,6 +413,23 @@ func (s *Server) handleAdminSpendAdjust(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// POST /grove-admin/spend-carry — raise every key's spend:<prefix> record to what its own record
+// counts, once, for the release that moved spend there. Refused unless this box is in maintenance
+// with nothing running: a build from before the move may still be charging the key records.
+// ponytail: one-off. Goes with the key record's own spent fields (spendLua).
+func (s *Server) handleAdminSpendCarry(w http.ResponseWriter, r *http.Request) {
+	if running := s.inFlight.Load(); !s.inMaintenance() || running != 0 {
+		respond.Error(w, http.StatusConflict, "spend is carried only in maintenance with no request in flight")
+		return
+	}
+	read, err := s.provisioning.CarrySpend(r.Context())
+	if err != nil {
+		respond.Error(w, http.StatusInternalServerError, "key store error")
+		return
+	}
+	respond.JSON(w, map[string]any{"keys": read})
+}
+
 func (s *Server) deleteRecords(w http.ResponseWriter, r *http.Request, remove func(context.Context, []string) (int, error)) {
 	var body struct {
 		IDs []string `json:"ids"`

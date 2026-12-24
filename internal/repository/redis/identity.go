@@ -24,11 +24,9 @@ import (
 
 type keys struct{ rdb *redis.Client }
 
-// spendLua is how every script reads and moves a key's spend: charge moves the field in
-// spend:<key prefix> and in the key's own record, and spent answers the larger of the two, as a
-// string because a Lua number would round a nano-USD total past 14 digits.
-// ponytail: the key record's own spent fields are from before spend:<key prefix>, written and read
-// still so that build can come back to whole counters. Drop both once it cannot.
+// spendLua is how every script reads and moves a key's spend, as a string: a Lua number rounds past
+// 14 digits. ponytail: charge also moves the key record's own spent fields and spent answers the
+// larger, so a build from before spend:<key prefix> comes back whole. Drop both once it cannot.
 const spendLua = `
 local function spend_record(key)
   local prefix = redis.call('HGET', key, 'prefix')
@@ -359,24 +357,23 @@ end
 return #KEYS
 `)
 
-// CarrySpend brings what a build from before spend:<key prefix> counted on the key records into
-// the spend records, so a key keeps its spend when its record goes. Run before serving, and safe to
-// run again: a counter already carried is left alone.
-func (c *Client) CarrySpend(ctx context.Context) error {
-	ids, err := scanKeys(ctx, c.rdb, "key:")
+// CarrySpend runs carryScript over every key record, so a key keeps what it spent when its record
+// goes. Safe to run again: a counter already carried is left alone.
+func (k keys) CarrySpend(ctx context.Context) (int, error) {
+	ids, err := scanKeys(ctx, k.rdb, "key:")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for chunk := range slices.Chunk(ids, pipelineChunk) {
 		records := make([]string, len(chunk))
 		for i, id := range chunk {
 			records[i] = "key:" + id
 		}
-		if err := carryScript.Run(ctx, c.rdb, records).Err(); err != nil {
-			return err
+		if err := carryScript.Run(ctx, k.rdb, records).Err(); err != nil {
+			return 0, err
 		}
 	}
-	return nil
+	return len(ids), nil
 }
 
 func flag(b bool) string {

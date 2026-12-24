@@ -6,9 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frappe/pathway/internal/config"
 	"github.com/frappe/pathway/internal/domain"
+	"github.com/frappe/pathway/internal/observability"
 	"github.com/frappe/pathway/internal/repository"
 	"github.com/frappe/pathway/internal/repository/memory"
+	"github.com/frappe/pathway/internal/service/provisioning"
 )
 
 // The pull as the control plane runs it: every unacknowledged bucket comes back grouped by drain
@@ -120,5 +123,39 @@ func TestSpendAdjust(t *testing.T) {
 	}
 	if w := adminCall(t, handler, http.MethodPost, "/grove-admin/spend-adjust", `{"key": "aa", "delta": 5}`); w.Code != http.StatusBadRequest {
 		t.Errorf("no id = %d, want 400", w.Code)
+	}
+}
+
+// The one-off spend carry runs only on a box in maintenance with nothing in flight: until then a
+// build from before spend:<key prefix> may still be charging the key records.
+func TestSpendIsCarriedOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
+	store := memory.New()
+	store.Keys["aa"] = domain.KeyRecord{Status: "active"}
+	maintenance := false
+	logs := observability.Discard()
+	repos := store.Repositories()
+	server := New(config.Config{AdminToken: "admin-token"}, Services{
+		Provisioning: provisioning.New(repos, logs.Process),
+		ProviderKeys: repos.ProviderKeys,
+		Maintenance:  func() bool { return maintenance },
+	}, logs.Process)
+	carry := func() (int, string) {
+		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/spend-carry", "")
+		return w.Code, w.Body.String()
+	}
+	if code, body := carry(); code != http.StatusConflict {
+		t.Fatalf("out of maintenance = %d %s, want 409", code, body)
+	}
+	maintenance = true
+	server.inFlight.Store(1)
+	if code, body := carry(); code != http.StatusConflict {
+		t.Fatalf("with a request in flight = %d %s, want 409", code, body)
+	}
+	server.inFlight.Store(0)
+	var answer struct {
+		Keys int `json:"keys"`
+	}
+	if code, body := carry(); code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || answer.Keys != 1 {
+		t.Fatalf("drained in maintenance = %d %s, want 200 with the one key read", code, body)
 	}
 }

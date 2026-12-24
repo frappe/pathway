@@ -28,6 +28,9 @@ type Keys interface {
 	// Spent answers each id's spend this month in nano-USD, ids the store does not hold left out:
 	// the control plane's figure for a cap check, off the counter the cap is gated on.
 	Spent(ctx context.Context, ids []string) (map[string]int64, error)
+	// CarrySpend brings what a build from before spend:<key prefix> counted on each key's own
+	// record under its prefix, never lowering a counter. → how many key records it read.
+	CarrySpend(ctx context.Context) (int, error)
 }
 
 // Holder is a credential and what stands behind it, as the store read them.

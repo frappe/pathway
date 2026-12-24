@@ -73,9 +73,6 @@ func run() error {
 		return err
 	}
 	defer client.Close()
-	if err := client.CarrySpend(context.Background()); err != nil {
-		return err
-	}
 	store := client.Store()
 
 	// built is the state a reload has to REBUILD. Everything else — the body cap, the synthetic

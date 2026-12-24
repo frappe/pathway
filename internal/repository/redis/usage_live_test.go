@@ -426,8 +426,8 @@ func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := client.CarrySpend(ctx); err != nil {
-			t.Fatalf("CarrySpend: %v", err)
+		if read, err := client.Store().Keys.CarrySpend(ctx); err != nil || read != 1 {
+			t.Fatalf("CarrySpend = %d, %v; want the one key record read", read, err)
 		}
 	}
 	if h := client.rdb.HGetAll(ctx, "spend:abc").Val(); h["spent:total"] != "950" || h["spent:2000-01"] != "70" {
@@ -437,5 +437,15 @@ func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
 	push("bb")
 	if client.rdb.Exists(ctx, "key:aa").Val() != 0 || spentOf("bb") != 950 {
 		t.Fatalf("under its new id the key reads %d, want the 950 it spent", spentOf("bb"))
+	}
+
+	// The record goes in one push and the key comes back in a later one: its spend was kept.
+	gone := repository.StatePush{Keys: map[string]repository.KeyBucket{domain.BucketOf("bb"): {}}}
+	if _, err := state.Apply(ctx, gone); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	push("cc")
+	if client.rdb.Exists(ctx, "key:bb").Val() != 0 || spentOf("cc") != 950 {
+		t.Fatalf("back in a later push the key reads %d, want the 950 it spent", spentOf("cc"))
 	}
 }
