@@ -18,6 +18,10 @@ on:
         description: Mark as a pre-release, so Latest stays on the tagged main releases
         type: boolean
         default: true
+      delete_previous:
+        description: Once this one is published, delete the release published before it, of the same kind (pre-release or not). Its tag stays.
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -54,3 +58,21 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --generate-notes --target "$(git rev-parse HEAD)" \
             ${{ inputs.prerelease && '--prerelease' || '' }}
+
+      # Runs only when publish succeeded, and never on a tag push: that has no inputs.
+      - name: delete the previous release
+        if: inputs.delete_previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          previous=$(gh release list --limit 100 --json tagName,publishedAt,isPrerelease,isDraft |
+            jq -r --arg tag "$TAG" --argjson prerelease "$PRERELEASE" '
+              [.[] | select(.tagName != $tag and .isPrerelease == $prerelease and (.isDraft | not))]
+              | sort_by(.publishedAt) | last | .tagName // empty')
+          if [ -z "$previous" ]; then
+            echo "no previous release of this kind"
+            exit 0
+          fi
+          echo "deleting release $previous"
+          gh release delete "$previous" --yes
