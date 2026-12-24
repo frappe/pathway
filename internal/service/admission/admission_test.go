@@ -268,3 +268,45 @@ func TestAdmitCountsUnderTheTeamAndModel(t *testing.T) {
 		}
 	}
 }
+
+// The cap is the team's: its keys draw on one count, and a session counted closed frees its slot.
+func TestATeamAtItsSessionCapIsRefusedUntilOneCloses(t *testing.T) {
+	svc := serviceOver(memory.New())
+	one := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "abc123", MaxRealtimeSessions: 2}}
+	other := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "def456", MaxRealtimeSessions: 2}}
+
+	closed, err := svc.OpenSession(one)
+	if err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+	if _, err := svc.OpenSession(other); err != nil {
+		t.Fatalf("second session, on the team's other key: %v", err)
+	}
+	var denial domain.Denial
+	if _, err := svc.OpenSession(one); !errors.As(err, &denial) || denial.Status != 429 || denial.RetryAfter != 0 ||
+		!strings.Contains(denial.Reason, "2 open at once") {
+		t.Fatalf("third session: err = %v, want a 429 naming the cap and no Retry-After", err)
+	}
+	if _, err := svc.OpenSession(Identity{Key: domain.KeyRecord{Team: "T-2", MaxRealtimeSessions: 1}}); err != nil {
+		t.Fatalf("another team's session: %v", err)
+	}
+
+	closed()
+	if _, err := svc.OpenSession(other); err != nil {
+		t.Fatalf("a session after one closed: %v", err)
+	}
+}
+
+// A team with no cap is counted all the same, so a cap pushed later holds against what is open.
+func TestACapPushedLaterCountsTheSessionsAlreadyOpen(t *testing.T) {
+	svc := serviceOver(memory.New())
+	uncapped := Identity{Key: domain.KeyRecord{Team: "T-1"}}
+	for range 3 {
+		if _, err := svc.OpenSession(uncapped); err != nil {
+			t.Fatalf("a team with no cap was refused: %v", err)
+		}
+	}
+	if _, err := svc.OpenSession(Identity{Key: domain.KeyRecord{Team: "T-1", MaxRealtimeSessions: 3}}); err == nil {
+		t.Fatal("a fourth session passed a cap of 3 pushed with three already open")
+	}
+}

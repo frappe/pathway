@@ -53,6 +53,9 @@ type KeyRecord struct {
 	CapMessage string
 	// AllowedIPs is where the key may be used from, off the team's record (Under); none = anywhere.
 	AllowedIPs []netip.Prefix
+	// MaxRealtimeSessions is how many realtime sessions the key's team may hold open at once, off
+	// the team's record (Under); 0 = no cap.
+	MaxRealtimeSessions int64
 }
 
 // GroupRecord is what a Model Group grants everyone in it, stored under model_group:<name>. A group
@@ -71,15 +74,17 @@ type TeamRecord struct {
 	KeyLimits   []Limit        // its per-key rows: counted under each of its keys on its own
 	CapMessage  string         // what the 402 says once one of its keys' caps is spent; blank = the default
 	AllowedIPs  []netip.Prefix // where its keys may be used from; none = anywhere
+	// MaxRealtimeSessions is the realtime sessions its keys may hold open at once, all together; 0 = no cap.
+	MaxRealtimeSessions int64
 }
 
 // Under is the key's policy with its team's applied: the team's verdicts, flags, cap message,
-// allowed addresses and limits stand in for the copies a key record carried before teams were
+// allowed addresses, session cap and limits stand in for the copies a key record carried before teams were
 // pushed. Limits still on the key record are kept: only a control plane from before team records
 // writes them there. The team's per-key rows are the key's own where it has none.
 func (k KeyRecord) Under(team TeamRecord) KeyRecord {
 	k.Limited, k.LogPayloads, k.CapMessage = team.Limited, team.LogPayloads, team.CapMessage
-	k.AllowedIPs = team.AllowedIPs
+	k.AllowedIPs, k.MaxRealtimeSessions = team.AllowedIPs, team.MaxRealtimeSessions
 	if len(k.Limits) == 0 {
 		k.Limits = team.Limits
 	}

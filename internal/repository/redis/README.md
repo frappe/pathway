@@ -35,6 +35,7 @@ key:<sha256(secret)>       status  team  prefix  group (comma list)  allow  deny
                            key_limits  cap_message
 spend:<key prefix>         spent:<YYYY-MM>  spent:total
 team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message  allowed_ips
+                           max_realtime_sessions
 model_group:<Model Group>  models
 usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  total_tokens  cached_tokens
                            cache_write_tokens  cache_write_1h_tokens  audio_tokens  completion_audio_tokens
@@ -63,6 +64,10 @@ and the accrual, the adjustment and the spend read all take it off the key's rec
 `allowed_ips` on the team is a comma list of CIDR ranges its keys may be used from, matched against
 the connection's own address, never a forwarding header; blank is anywhere. It lives on the team's
 record alone, and a push carrying a range that does not read is refused.
+
+`max_realtime_sessions` on the team is how many realtime sessions its keys may hold open at once,
+all together; 0 or absent is no cap. The store only carries the number: the open sessions are
+counted in the gateway's own memory (see the admission README).
 
 `budget` / `spent:<YYYY-MM>` are the credit gate. `budget` is the key's cap, nano-USD, 0
 until Grove sets one; Grove keeps Σ caps within the team's tier limit. `spent:<YYYY-MM>` is this

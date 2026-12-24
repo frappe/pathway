@@ -233,12 +233,12 @@ func TestATeamsSectionLandsAndReadsBack(t *testing.T) {
 
 	w := adminCall(t, handler, http.MethodPost, "/grove-admin/state", fmt.Sprintf(`{
 		"teams": {"buckets": {"%s": {"hash": "th", "records": [
-			{"team": "T-1", "limited": true, "log_payloads": false, "limits": "requests:1m:5,requests:1m:2:qwen3-4b", "key_limits": "requests:1m:3", "cap_message": "trial over", "allowed_ips": "203.0.113.0/24,198.51.100.7/32"}]}}}}`, bucket))
+			{"team": "T-1", "limited": true, "log_payloads": false, "limits": "requests:1m:5,requests:1m:2:qwen3-4b", "key_limits": "requests:1m:3", "cap_message": "trial over", "allowed_ips": "203.0.113.0/24,198.51.100.7/32", "max_realtime_sessions": 5}]}}}}`, bucket))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"teams":1`) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
 	}
 	team, ok := store.Teams["T-1"]
-	if !ok || !team.Limited || team.LogPayloads || len(team.Limits) != 2 || team.Limits[1].Model != "qwen3-4b" || len(team.KeyLimits) != 1 || team.CapMessage != "trial over" || len(team.AllowedIPs) != 2 {
+	if !ok || !team.Limited || team.LogPayloads || len(team.Limits) != 2 || team.Limits[1].Model != "qwen3-4b" || len(team.KeyLimits) != 1 || team.CapMessage != "trial over" || len(team.AllowedIPs) != 2 || team.MaxRealtimeSessions != 5 {
 		t.Errorf("team = %+v, %v", team, ok)
 	}
 	hashes, _ := store.Repositories().State.Hashes(context.Background())
@@ -256,6 +256,12 @@ func TestATeamsSectionLandsAndReadsBack(t *testing.T) {
 		"teams": {"buckets": {"%s": {"hash": "x", "records": [{"team": "T-2", "allowed_ips": "office"}]}}}}`, bucket))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "team T-2") {
 		t.Fatalf("an unreadable address range: status = %d, body = %s", w.Code, w.Body)
+	}
+
+	w = adminCall(t, handler, http.MethodPost, "/grove-admin/state", fmt.Sprintf(`{
+		"teams": {"buckets": {"%s": {"hash": "x", "records": [{"team": "T-2", "max_realtime_sessions": -1}]}}}}`, bucket))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "team T-2") {
+		t.Fatalf("a session cap below zero: status = %d, body = %s", w.Code, w.Body)
 	}
 }
 

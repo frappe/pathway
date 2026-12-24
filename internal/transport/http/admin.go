@@ -101,9 +101,13 @@ type adminTeam struct {
 	CapMessage string `json:"cap_message"`
 	// AllowedIPs is where its keys may be used from, a comma list of CIDR ranges; "" = anywhere.
 	AllowedIPs string `json:"allowed_ips"`
+	// MaxRealtimeSessions is the realtime sessions its keys may hold open at once, all together;
+	// absent or 0: no cap.
+	MaxRealtimeSessions int64 `json:"max_realtime_sessions"`
 }
 
-// upsert refuses a limit or an address range this binary cannot read, as adminKey.upsert does.
+// upsert refuses a limit, an address range or a session cap this binary cannot read, as
+// adminKey.upsert does.
 func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseLimits(t.Limits); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
@@ -114,9 +118,13 @@ func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseAllowedIPs(t.AllowedIPs); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
 	}
+	if t.MaxRealtimeSessions < 0 {
+		return repository.TeamUpsert{}, fmt.Errorf("team %s: max_realtime_sessions below zero", t.Team)
+	}
 	return repository.TeamUpsert{
 		Team: t.Team, Limited: t.Limited, LogPayloads: t.LogPayloads, Limits: t.Limits,
 		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage, AllowedIPs: t.AllowedIPs,
+		MaxRealtimeSessions: t.MaxRealtimeSessions,
 	}, nil
 }
 

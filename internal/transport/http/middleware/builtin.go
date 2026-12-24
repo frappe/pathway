@@ -365,8 +365,8 @@ func serveNamed(next http.Handler, w http.ResponseWriter, r *http.Request, state
 	next.ServeHTTP(w, r)
 }
 
-// modelaccess is the grant check — the same decision /v1/models filters its list with — and then
-// the rate limits, which are per model and so could not run before the body: a request refused
+// modelaccess is the grant check — the same decision /v1/models filters its list with — then, for
+// a realtime session, the team's cap on sessions open at once, and then the rate limits, which are per model and so could not run before the body: a request refused
 // the model does not use up a slot. A fallback is counted on its own model (nextFallback), so a
 // model over its limit is not refused here while the caller named others: route asks those first.
 func newModelAccess(deps Deps) (Middleware, error) {
@@ -376,6 +376,16 @@ func newModelAccess(deps Deps) (Middleware, error) {
 			if err := deps.Admission.Authorize(state.Identity, state.Model); err != nil {
 				Deny(w, r, err)
 				return
+			}
+			// Before the rate limits: a connect refused at the session cap counts as no request.
+			if isUpgrade(r) {
+				closed, err := deps.Admission.OpenSession(state.Identity)
+				if err != nil {
+					Deny(w, r, err)
+					return
+				}
+				// This handler returns when the session ends, a refused handshake included.
+				defer closed()
 			}
 			if err := deps.Admission.Admit(r.Context(), state.Identity, state.Model); err != nil {
 				// ponytail: a key's own limit holds on every model, yet each fallback is still asked
