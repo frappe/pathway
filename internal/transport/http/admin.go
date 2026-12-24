@@ -45,9 +45,6 @@ type adminKey struct {
 	// CapMessage is what the 402 says once the key's cap is spent, as a control plane from before
 	// team records pushed it on each key; the team record's holds once there is one.
 	CapMessage string `json:"cap_message"`
-	// Former is the key hashes this key had before its secret was rotated, a comma list; absent
-	// for a key never rotated.
-	Former string `json:"former"`
 }
 
 // upsert refuses a limit this binary cannot read, the way decodeBody refuses a field it does not
@@ -66,7 +63,7 @@ func (k adminKey) upsert() (repository.KeyUpsert, error) {
 		MeterID: k.KeyHash, Prefix: k.Prefix, Team: k.Team, Status: k.Status, Groups: k.Group,
 		Allow: k.Allow, Deny: k.Deny, Limited: k.Limited, LogPayloads: k.LogPayloads,
 		Geography: k.Geography, Budget: k.Budget, BudgetWindow: k.BudgetWindow, Limits: k.Limits,
-		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage, Former: k.Former,
+		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage,
 	}, nil
 }
 

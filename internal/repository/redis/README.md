@@ -5,7 +5,8 @@ are the interface — changing one means changing `agent_sync.py` and `usage_pul
 
 | Key | Type | Written by |
 |---|---|---|
-| `key:<sha256(secret)>` | hash | state push, `keys` section; `spent:<YYYY-MM>` by the gateway |
+| `key:<sha256(secret)>` | hash | state push, `keys` section; its `spent:` fields by the gateway, beside `spend:` |
+| `spend:<key prefix>` | hash, outlives its key | the gateway — what the key spent, whatever hash its secret has |
 | `team:<Grove Team>` | hash | state push, `teams` section |
 | `model_group:<Model Group>` | hash | state push, `groups` section |
 | `deploy:<model>` | JSON array of routes | state push, `routes` section |
@@ -32,6 +33,7 @@ would stay missing until its section changed; only gateway-owned keys expire
 key:<sha256(secret)>       status  team  prefix  group (comma list)  allow  deny  limited  log_payloads
                            geography  budget  budget_window  spent:<YYYY-MM>  spent:total  limits
                            key_limits  cap_message
+spend:<key prefix>         spent:<YYYY-MM>  spent:total
 team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message  allowed_ips
 model_group:<Model Group>  models
 usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  total_tokens  cached_tokens
@@ -55,26 +57,28 @@ model together (no row names a model);
 the key still carries any. The same four fields on the key
 record are what a control plane from before teams wrote: `limited`, `log_payloads` and
 `cap_message` are read only while the store holds no team record, `limits` only while the key
-still carries any. `budget_window` stays the key's: it names which of the key's own `spent:`
-fields its cap reads, and the accrual, the adjustment and the spend read all take it off the
-record that holds the counter.
+still carries any. `budget_window` stays the key's: it names which `spent:` field its cap reads,
+and the accrual, the adjustment and the spend read all take it off the key's record.
 
 `allowed_ips` on the team is a comma list of CIDR ranges its keys may be used from, matched against
 the connection's own address, never a forwarding header; blank is anywhere. It lives on the team's
 record alone, and a push carrying a range that does not read is refused.
 
-A key whose secret was rotated arrives under its new hash with `former`, a comma list of the
-hashes it had: the state push `RENAME`s the record the store still holds under one of them to the
-new hash before writing it, so every `spent:` field stays with the key, and the old secret
-resolves nothing from that push on. `former` is read off the push and never stored. Only
-`POST /grove-admin/state` does this.
-
 `budget` / `spent:<YYYY-MM>` are the credit gate. `budget` is the key's cap, nano-USD, 0
 until Grove sets one; Grove keeps Σ caps within the team's tier limit. `spent:<YYYY-MM>` is this
 Redis's own counter for the UTC month: every metered request moves this month's field, a push
-never does (the push is an HSET of the fields it names), and only `spend-adjust` corrects it. A new
+never does, and only `spend-adjust` corrects it. A new
 month is a field not yet written, which reads 0, so nothing resets and nothing runs at midnight;
 earlier months' fields stay behind (about 20 bytes a key a month) and nothing reads them.
+
+The counter is in `spend:<key prefix>`, a record no push writes or deletes. A key whose secret was
+rotated arrives under its new hash with the same prefix while the old hash's record is pruned, so
+it counts on from what it spent, and the old secret resolves nothing from that push on. A spend
+record outlives its key (about 100 bytes a revoked key). The key's own record holds the same
+`spent:` fields, from before `spend:` existed: a charge and an adjustment move both, every read
+takes the larger, and at start the gateway raises each spend record to its key record's fields
+(`CarrySpend`), never lowering one. A build from before the split therefore comes back to whole
+counters, and what it counts on a shared store still gates the key.
 `budget_window` picks the field: `month` (or blank) is the above; `total` lands and reads every
 spend under the one field `spent:total`, which never turns over, so a key capped for life (a trial
 key) stays spent once spent. The accrue and adjust scripts read the window off the record, so a

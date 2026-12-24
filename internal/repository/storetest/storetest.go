@@ -38,7 +38,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"SpentIsEachKeysOwnCounter", spentIsEachKeysOwnCounter},
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
-		{"ARotatedKeyKeepsItsSpend", aRotatedKeyKeepsItsSpend},
+		{"AKeyUnderANewIDKeepsItsSpend", aKeyUnderANewIDKeepsItsSpend},
 		{"ATeamCarriesItsAllowedIPs", aTeamCarriesItsAllowedIPs},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
@@ -451,22 +451,19 @@ func aKeyCarriesItsCapMessage(t *testing.T, store repository.Store) {
 	}
 }
 
-// A state push naming a key's former id moves the record there to the new one: the old secret
-// resolves nothing, the new one finds what the key spent, and a second push moves nothing.
-func aRotatedKeyKeepsItsSpend(t *testing.T, store repository.Store) {
+// A key's spend is counted under its prefix: a push that brings the key under a new id and drops
+// the old one, as a rotated secret does, finds what it spent, and the next charge counts on.
+func aKeyUnderANewIDKeepsItsSpend(t *testing.T, store repository.Store) {
 	key := repository.KeyUpsert{MeterID: "old", Prefix: "abc", Status: "active", Budget: 500, BudgetWindow: domain.WindowTotal}
 	must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{key}))
 	if _, _, _, err := store.Keys.AdjustSpent(ctx, "old", "r1", 300); err != nil {
 		t.Fatal(err)
 	}
-	key.MeterID, key.Former = "new", "gone, old"
+	key.MeterID = "new"
 	push := repository.StatePush{Keys: map[string]repository.KeyBucket{
+		domain.BucketOf("old"): {},
 		domain.BucketOf("new"): {Hash: "h", Records: []repository.KeyUpsert{key}},
 	}}
-	// The old id's bucket is pushed empty too, as the control plane sends it.
-	if _, same := push.Keys[domain.BucketOf("old")]; !same {
-		push.Keys[domain.BucketOf("old")] = repository.KeyBucket{}
-	}
 	for range 2 {
 		_, err := store.State.Apply(ctx, push)
 		must(t, err)
@@ -474,8 +471,14 @@ func aRotatedKeyKeepsItsSpend(t *testing.T, store repository.Store) {
 	if _, found, err := store.Keys.Resolve(ctx, "old"); err != nil || found {
 		t.Fatalf("the old id resolves: found %v, %v", found, err)
 	}
+	charged := accrual("r2")
+	charged.Key, charged.Cost = "new", 50
+	must(t, store.Usage.Accrue(ctx, charged))
 	holder, found, err := store.Keys.Resolve(ctx, "new")
-	if err != nil || !found || holder.Key.Spent != 300 || holder.Key.KeyPrefix != "abc" {
-		t.Fatalf("the new id = %+v, %v, %v; want the key with its 300 spent", holder.Key, found, err)
+	if err != nil || !found || holder.Key.Spent != 350 {
+		t.Fatalf("the new id = %+v, %v, %v; want the 300 it spent and the 50 after", holder.Key, found, err)
+	}
+	if spent, err := store.Keys.Spent(ctx, []string{"new"}); err != nil || spent["new"] != 350 {
+		t.Fatalf("Spent = %v, %v; want 350", spent, err)
 	}
 }

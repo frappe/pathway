@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
@@ -230,23 +229,6 @@ type KeyUpsert struct {
 	Limits       string // the team's as an older control plane pushed them here; blank = the team record's
 	KeyLimits    string // rows of the key's own as an older control plane pushed them; blank = the team record's
 	CapMessage   string // the 402 text as an older control plane pushed it here; the team record's otherwise
-	// Former is the ids this key had before its secret was rotated, comma list. A state push moves
-	// the record a store still holds under one of them to MeterID, so its spend stays with the key.
-	Former string
-}
-
-// FormerHeld is the id a store holds this key under from before a rotation: "" when it holds
-// MeterID already, or none of Former.
-func (k KeyUpsert) FormerHeld(holds func(id string) bool) string {
-	if holds(k.MeterID) {
-		return ""
-	}
-	for _, id := range strings.Split(k.Former, ",") {
-		if id = strings.TrimSpace(id); id != "" && holds(id) {
-			return id
-		}
-	}
-	return ""
 }
 
 type GroupUpsert struct {

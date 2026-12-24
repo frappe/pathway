@@ -99,14 +99,8 @@ func applyTeams(ctx context.Context, p redis.Pipeliner, buckets map[string]repos
 	return count
 }
 
-// applyKeys moves a rotated key's record to its new id before writing it, so its spend counters go
-// with it; the prune below then finds nothing under the old id.
 func applyKeys(ctx context.Context, p redis.Pipeliner, buckets map[string]repository.KeyBucket, held []string) int {
 	named, count := map[string]bool{}, 0
-	holds := map[string]bool{}
-	for _, id := range held {
-		holds[id] = true
-	}
 	for label, bucket := range buckets {
 		for _, rec := range bucket.Records {
 			if rec.MeterID == "" {
@@ -114,11 +108,6 @@ func applyKeys(ctx context.Context, p redis.Pipeliner, buckets map[string]reposi
 			}
 			named[rec.MeterID] = true
 			count++
-			if former := rec.FormerHeld(func(id string) bool { return holds[id] }); former != "" {
-				p.Rename(ctx, "key:"+former, "key:"+rec.MeterID)
-				delete(holds, former)
-				holds[rec.MeterID] = true
-			}
 			writeKey(ctx, p, rec)
 		}
 		setBucketHash(ctx, p, "keys:"+label, bucket.Hash, len(bucket.Records))
