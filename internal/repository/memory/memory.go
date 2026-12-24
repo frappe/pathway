@@ -107,6 +107,20 @@ func (s *Store) putKey(rec repository.KeyUpsert) {
 	}
 }
 
+// moveKey matches the real store's RENAME: the record and every spend field go to the new id.
+func (s *Store) moveKey(from, to string) {
+	s.Keys[to] = s.Keys[from]
+	delete(s.Keys, from)
+	if field, ok := s.Field[from]; ok {
+		s.Field[to] = field
+		delete(s.Field, from)
+	}
+	if shelved, ok := s.Shelved[from]; ok {
+		s.Shelved[to] = shelved
+		delete(s.Shelved, from)
+	}
+}
+
 func (s *Store) putTeam(rec repository.TeamUpsert) {
 	limits, _ := domain.ParseLimits(rec.Limits) // the push handler already refused one that does not read
 	keyLimits, _ := domain.ParseLimits(rec.KeyLimits)
@@ -735,6 +749,9 @@ func (st state) Apply(_ context.Context, push repository.StatePush) (repository.
 				}
 				named[rec.MeterID] = true
 				counts.Keys++
+				if former := rec.FormerHeld(func(id string) bool { _, held := st.s.Keys[id]; return held }); former != "" {
+					st.s.moveKey(former, rec.MeterID)
+				}
 				st.s.putKey(rec)
 			}
 			st.setBucketHash("keys:"+label, bucket.Hash, len(bucket.Records))

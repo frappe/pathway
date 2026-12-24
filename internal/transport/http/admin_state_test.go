@@ -308,6 +308,22 @@ func TestAStatePushCarriesTheKeysBudgetWindow(t *testing.T) {
 	}
 }
 
+// A rotated key names the hash it had: the push moves the record held there to the new hash, its
+// spend with it, whether or not the old hash's bucket is pushed.
+func TestAStatePushMovesARotatedKeysRecord(t *testing.T) {
+	store := memory.New()
+	store.Keys["aa"] = domain.KeyRecord{Status: "active", Spent: 300}
+	body := fmt.Sprintf(`{"keys": {"buckets": {"%s": {"hash": "kh", "records": [
+		{"key_hash": "bb", "prefix": "K-1", "team": "T-1", "status": "active", "budget": 500, "former": "aa"}]}}}}`,
+		domain.BucketOf("bb"))
+	if w := adminCall(t, adminFixture(t, store), http.MethodPost, "/grove-admin/state", body); w.Code != http.StatusOK {
+		t.Fatalf("POST state = %d: %s", w.Code, w.Body)
+	}
+	if _, held := store.Keys["aa"]; held || store.Keys["bb"].Spent != 300 {
+		t.Errorf("keys = %+v, want bb alone with the 300 aa spent", store.Keys)
+	}
+}
+
 // A key's cap message rides the push, and a push without one clears it, the way a dropped limit is.
 func TestAStatePushCarriesTheKeysCapMessage(t *testing.T) {
 	store := memory.New()

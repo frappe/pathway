@@ -63,6 +63,12 @@ record that holds the counter.
 the connection's own address, never a forwarding header; blank is anywhere. It lives on the team's
 record alone, and a push carrying a range that does not read is refused.
 
+A key whose secret was rotated arrives under its new hash with `former`, a comma list of the
+hashes it had: the state push `RENAME`s the record the store still holds under one of them to the
+new hash before writing it, so every `spent:` field stays with the key, and the old secret
+resolves nothing from that push on. `former` is read off the push and never stored. Only
+`POST /grove-admin/state` does this.
+
 `budget` / `spent:<YYYY-MM>` are the credit gate. `budget` is the key's cap, nano-USD, 0
 until Grove sets one; Grove keeps Σ caps within the team's tier limit. `spent:<YYYY-MM>` is this
 Redis's own counter for the UTC month: every metered request moves this month's field, a push
