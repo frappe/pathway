@@ -243,6 +243,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("/grove-admin/usage", s.admin(s.handleAdminUsage))
 	mux.HandleFunc("POST /grove-admin/usage/ack", s.admin(s.handleAdminUsageAck))
 	mux.HandleFunc("POST /grove-admin/spend-adjust", s.admin(s.handleAdminSpendAdjust))
+	mux.HandleFunc("POST /grove-admin/migrate", s.admin(s.handleAdminMigrate))
 	mux.HandleFunc("/grove-admin/spent", s.admin(s.handleAdminSpent))
 	mux.HandleFunc("/grove-admin/provider-keys", s.admin(s.handleAdminProviderKeys))
 	return mux

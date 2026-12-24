@@ -24,7 +24,7 @@ import (
 type usage struct{ rdb *redis.Client }
 
 // accrueScript lands one request in one call, once: the team, the counters, then the key's spend
-// under the field its window names and the balance view the drain carries. One script rather than a
+// (spendLua) under the field its window names and the balance view the drain carries. One script rather than a
 // pipeline because key_spent needs the incremented total, and a drain landing between two calls
 // would split one request across two pulls. The team and the spend are read off the key's record
 // here, at the count, so a request that outlives a push is the new team's in both. A bucket stamped
@@ -42,7 +42,7 @@ type usage struct{ rdb *redis.Client }
 // ARGV[1] cost, ARGV[2] budget, ARGV[3] the month's spent field (a total key's spend lands under
 // spent:total instead), ARGV[4] "<drain id>:<bucket>" for a bucket this request sets aside,
 // ARGV[5..] field, value, ...
-var accrueScript = onceScript(7*24*time.Hour, `
+var accrueScript = onceScript(7*24*time.Hour, spendLua+`
 local usage, key = KEYS[2], KEYS[3]
 local team = key and redis.call('HGET', key, 'team')
 if team == '' then
@@ -64,15 +64,10 @@ end
 if key == nil or redis.call('EXISTS', key) == 0 then
   return 1
 end
-local field = ARGV[3]
-if redis.call('HGET', key, 'budget_window') == 'total' then
-  field = 'spent:total'
-end
-redis.call('HINCRBY', key, field, ARGV[1])
-local spent = redis.call('HGET', key, field)
-redis.call('HSET', usage, 'key_spent', spent, 'key_balance', ARGV[2])
-if spent ~= '0' then
-  redis.call('HINCRBY', usage, 'key_balance', '-' .. spent)
+local total = charge(key, spent_field(key, ARGV[3]), ARGV[1])
+redis.call('HSET', usage, 'key_spent', total, 'key_balance', ARGV[2])
+if total ~= '0' then
+  redis.call('HINCRBY', usage, 'key_balance', '-' .. total)
 end
 return 1`)
 

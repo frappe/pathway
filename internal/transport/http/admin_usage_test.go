@@ -3,12 +3,16 @@ package http
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/frappe/pathway/internal/config"
 	"github.com/frappe/pathway/internal/domain"
+	"github.com/frappe/pathway/internal/observability"
 	"github.com/frappe/pathway/internal/repository"
 	"github.com/frappe/pathway/internal/repository/memory"
+	"github.com/frappe/pathway/internal/service/provisioning"
 )
 
 // The pull as the control plane runs it: every unacknowledged bucket comes back grouped by drain
@@ -120,5 +124,40 @@ func TestSpendAdjust(t *testing.T) {
 	}
 	if w := adminCall(t, handler, http.MethodPost, "/grove-admin/spend-adjust", `{"key": "aa", "delta": 5}`); w.Code != http.StatusBadRequest {
 		t.Errorf("no id = %d, want 400", w.Code)
+	}
+}
+
+// The binary's one-off migrations run only on a box in maintenance with nothing in flight: until
+// then the build it replaced may still be writing the old shape.
+func TestMigrationsRunOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
+	store := memory.New()
+	store.Keys["aa"] = domain.KeyRecord{Status: "active"}
+	maintenance := false
+	logs := observability.Discard()
+	repos := store.Repositories()
+	server := New(config.Config{AdminToken: "admin-token"}, Services{
+		Provisioning: provisioning.New(repos, logs.Process),
+		ProviderKeys: repos.ProviderKeys,
+		Maintenance:  func() bool { return maintenance },
+	}, logs.Process)
+	migrate := func() (int, string) {
+		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", "")
+		return w.Code, w.Body.String()
+	}
+	if code, body := migrate(); code != http.StatusConflict {
+		t.Fatalf("out of maintenance = %d %s, want 409", code, body)
+	}
+	maintenance = true
+	server.inFlight.Store(1)
+	if code, body := migrate(); code != http.StatusConflict {
+		t.Fatalf("with a request in flight = %d %s, want 409", code, body)
+	}
+	server.inFlight.Store(0)
+	var answer struct {
+		Migrations []string `json:"migrations"`
+	}
+	want := []string{"spend carried under the key prefix for 1 keys"}
+	if code, body := migrate(); code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || !slices.Equal(answer.Migrations, want) {
+		t.Fatalf("drained in maintenance = %d %s, want 200 with %q", code, body, want)
 	}
 }

@@ -123,7 +123,7 @@ root (a vendor fee reported in `usage`) is one parser line that fills its bucket
 **Cost lands with its counters, tagged by the pricing that charged it.** The route carries the
 pricing in force; a price change lands with the push that carries it, and a request is charged by
 the pricing its gateway held. One Lua script per request: HINCRBY every counter, each priced counter again as `p:<pricing id>:<counter>`,
-then `cost` and `p:<pricing id>:cost` — Σ counter × rate, nano-USD, truncated per counter — then `HINCRBY key:<hash> spent:<YYYY-MM> cost` (the UTC month the request lands
+then `cost` and `p:<pricing id>:cost` — Σ counter × rate, nano-USD, truncated per counter — then `HINCRBY spend:<key prefix> spent:<YYYY-MM> cost`, and the same on `key:<hash>` (the UTC month the request lands
 in; `spent:total` for a key whose `budget_window` is `total`) and `HSET key_spent key_balance` (`budget − spent`, negative once overspent; last writer wins)
 on the usage hash. The pull prices each `p:<pricing id>` group with that same pricing's table, so
 the two sides can only disagree when they hold different rates for one pricing id. A drain therefore never sees a counter without its cost, or a cost without the spend it

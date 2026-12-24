@@ -6,6 +6,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,6 +97,7 @@ func (s *Store) failed(name string) error {
 
 // putKey matches the real store's HSET-merge: a push writes its fields and leaves Spent alone.
 func (s *Store) putKey(rec repository.KeyUpsert) {
+	s.carrySpend(rec)
 	limits, _ := domain.ParseLimits(rec.Limits) // the push handler already refused one that does not read
 	keyLimits, _ := domain.ParseLimits(rec.KeyLimits)
 	s.Keys[rec.MeterID] = domain.KeyRecord{
@@ -107,17 +109,24 @@ func (s *Store) putKey(rec repository.KeyUpsert) {
 	}
 }
 
-// moveKey matches the real store's RENAME: the record and every spend field go to the new id.
-func (s *Store) moveKey(from, to string) {
-	s.Keys[to] = s.Keys[from]
-	delete(s.Keys, from)
-	if field, ok := s.Field[from]; ok {
-		s.Field[to] = field
-		delete(s.Field, from)
+// carrySpend matches the real store keeping spend under the key's prefix: a record new to the
+// store counts on from the one it holds under that prefix, as a key with a rotated secret does.
+// ponytail: a copy at insert, so spend goes with the last record of a prefix where the real store
+// keeps it. Count per prefix here once a test needs a key deleted and pushed again.
+func (s *Store) carrySpend(rec repository.KeyUpsert) {
+	if _, held := s.Keys[rec.MeterID]; held || rec.Prefix == "" {
+		return
 	}
-	if shelved, ok := s.Shelved[from]; ok {
-		s.Shelved[to] = shelved
-		delete(s.Shelved, from)
+	for id, other := range s.Keys {
+		if other.KeyPrefix != rec.Prefix {
+			continue
+		}
+		s.Keys[rec.MeterID] = domain.KeyRecord{Spent: other.Spent}
+		if field, counted := s.Field[id]; counted {
+			s.Field[rec.MeterID] = field
+		}
+		s.Shelved[rec.MeterID] = maps.Clone(s.Shelved[id])
+		return
 	}
 }
 
@@ -239,6 +248,13 @@ func (k keys) Spent(_ context.Context, ids []string) (map[string]int64, error) {
 		}
 	}
 	return out, nil
+}
+
+// CarrySpend has nothing to carry: this store never counted on the key record apart from its prefix.
+func (k keys) CarrySpend(context.Context) (int, error) {
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	return len(k.s.Keys), k.s.failed("keys")
 }
 
 // AdjustSpent matches the real one: once per id, and only on a key the store knows.
@@ -749,9 +765,6 @@ func (st state) Apply(_ context.Context, push repository.StatePush) (repository.
 				}
 				named[rec.MeterID] = true
 				counts.Keys++
-				if former := rec.FormerHeld(func(id string) bool { _, held := st.s.Keys[id]; return held }); former != "" {
-					st.s.moveKey(former, rec.MeterID)
-				}
 				st.s.putKey(rec)
 			}
 			st.setBucketHash("keys:"+label, bucket.Hash, len(bucket.Records))

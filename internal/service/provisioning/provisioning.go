@@ -129,6 +129,11 @@ func (s *Service) AdjustSpent(ctx context.Context, meterID, id string, delta int
 	return s.store.Keys.AdjustSpent(ctx, meterID, id, delta)
 }
 
+// CarrySpend brings the spend a build from before spend:<key prefix> counted under each key's prefix.
+func (s *Service) CarrySpend(ctx context.Context) (int, error) {
+	return s.store.Keys.CarrySpend(ctx)
+}
+
 // Spent answers each key's spend this month on this store in nano-USD, by the id it was pushed
 // under: the control plane's figure for a cap check, off the counter the cap is gated on. A key
 // not held here is left out.

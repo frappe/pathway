@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,19 +18,54 @@ import (
 // its own policy — what it may call, where, how fast, and the cap it spends against — because a
 // key lives in one geography and so on one store, which is what lets that store gate the cap
 // exactly. The team is its own record so a verdict on the team is one write, not one per key; the
-// group is its own record so a grant shared by many keys is one write.
+// group is its own record so a grant shared by many keys is one write. What a key spent is in
+// spend:<key prefix>, a record no push writes: a key whose secret is rotated comes back under a new
+// hash and the same prefix, and counts on.
 
 type keys struct{ rdb *redis.Client }
 
-// resolveScript follows a credential to its team and its groups in one call: which to read comes
-// off the key record, so a pipeline could not join them. It only fetches; every decision over what
-// comes back is made in Go. Replies {key, team, {name, group, ...}}, each record as HGETALL answers
-// it and empty when absent.
+// spendLua is how every script reads and moves a key's spend, as a string: a Lua number rounds past
+// 14 digits. ponytail: charge also moves the key record's own spent fields and spent answers the
+// larger, so a build from before spend:<key prefix> comes back whole. Drop both once it cannot.
+const spendLua = `
+local function spend_record(key)
+  local prefix = redis.call('HGET', key, 'prefix')
+  return prefix and prefix ~= '' and 'spend:' .. prefix
+end
+local function spent_field(key, month)
+  if redis.call('HGET', key, 'budget_window') == 'total' then
+    return 'spent:total'
+  end
+  return month
+end
+local function spent(key, field)
+  local own = redis.call('HGET', key, field) or '0'
+  local record = spend_record(key)
+  local carried = record and redis.call('HGET', record, field) or '0'
+  if tonumber(carried) > tonumber(own) then
+    return carried
+  end
+  return own
+end
+local function charge(key, field, delta)
+  redis.call('HINCRBY', key, field, delta)
+  local record = spend_record(key)
+  if record then
+    redis.call('HINCRBY', record, field, delta)
+  end
+  return spent(key, field)
+end
+`
+
+// resolveScript follows a credential to its team, its groups and its spend in one call: which to
+// read comes off the key record, so a pipeline could not join them. It only fetches; every decision
+// over what comes back is made in Go. Replies {key, team, {name, group, ...}, spent}, each record as
+// HGETALL answers it and empty when absent.
 //
-// It reads team: and model_group: keys it is not handed, so the store must be a single Redis.
+// It reads team:, model_group: and spend: keys it is not handed, so the store must be a single Redis.
 //
-// KEYS[1] key:<meter id>
-var resolveScript = redis.NewScript(`
+// KEYS[1] key:<meter id>; ARGV[1] the month's spent field
+var resolveScript = redis.NewScript(spendLua + `
 local key = redis.call('HGETALL', KEYS[1])
 local names, team = '', ''
 for i = 1, #key, 2 do
@@ -51,25 +87,27 @@ for name in string.gmatch(names, '[^,]+') do
     groups[#groups + 1] = redis.call('HGETALL', 'model_group:' .. name)
   end
 end
-return {key, teamrec, groups}
+return {key, teamrec, groups, spent(KEYS[1], spent_field(KEYS[1], ARGV[1]))}
 `)
 
 func (k keys) Resolve(ctx context.Context, meterID string) (repository.Holder, bool, error) {
-	res, err := resolveScript.Run(ctx, k.rdb, []string{"key:" + meterID}).Slice()
+	res, err := resolveScript.Run(ctx, k.rdb, []string{"key:" + meterID}, spentFieldFor(domain.WindowMonth, time.Now())).Slice()
 	if err != nil {
 		return repository.Holder{}, false, err
 	}
-	if len(res) != 3 {
-		return repository.Holder{}, false, fmt.Errorf("resolve answered %d records, want 3", len(res))
+	if len(res) != 4 {
+		return repository.Holder{}, false, fmt.Errorf("resolve answered %d records, want 4", len(res))
 	}
 	key := hashOf(res[0])
 	if len(key) == 0 {
 		return repository.Holder{}, false, nil
 	}
-	rec, err := keyRecord(key, time.Now())
+	rec, err := keyRecord(key)
 	if err != nil {
 		return repository.Holder{}, false, err
 	}
+	spent, _ := res[3].(string)
+	rec.Spent, _ = strconv.ParseInt(spent, 10, 64)
 	holder := repository.Holder{Key: rec, Groups: map[string]domain.GroupRecord{}}
 	if team := hashOf(res[1]); len(team) > 0 {
 		teamRec, err := teamRecord(team)
@@ -102,6 +140,7 @@ func hashOf(reply any) map[string]string {
 // months' fields stay behind, ~20 bytes a key a month, with nothing reading them. For a key capped
 // for life (domain.WindowTotal) it is the one field spent:total, which never turns over.
 // ponytail: month fields accumulate one per key per month; HDEL the previous month on first write if it ever matters.
+// ponytail: a spend record outlives its key, ~100 bytes a revoked key. Sweep the prefixes no key record names if it ever matters.
 func spentFieldFor(window string, now time.Time) string {
 	if window == domain.WindowTotal {
 		return "spent:total"
@@ -109,8 +148,8 @@ func spentFieldFor(window string, now time.Time) string {
 	return "spent:" + domain.MonthOf(now)
 }
 
-// keyRecord reads a record as HGETALL answered it, its Spent off the field its own window names.
-func keyRecord(h map[string]string, now time.Time) (domain.KeyRecord, error) {
+// keyRecord reads a record as HGETALL answered it. Its Spent is not on it: Resolve reads that.
+func keyRecord(h map[string]string) (domain.KeyRecord, error) {
 	// A push is refused unless every limit reads, so one that does not was written by a newer
 	// binary. Serving that key uncapped would hide it.
 	limits, err := domain.ParseLimits(h["limits"])
@@ -133,7 +172,6 @@ func keyRecord(h map[string]string, now time.Time) (domain.KeyRecord, error) {
 		LogPayloads:  strings.TrimSpace(h["log_payloads"]) == "1",
 		Geography:    strings.TrimSpace(h["geography"]),
 		Budget:       int64Field(h, "budget"),
-		Spent:        int64Field(h, spentFieldFor(window, now)),
 		BudgetWindow: window,
 		Limits:       limits,
 		KeyLimits:    keyLimits,
@@ -178,7 +216,7 @@ func writeTeam(ctx context.Context, p redis.Pipeliner, rec repository.TeamUpsert
 	})
 }
 
-// keyFields is what a push writes. No `spent:<month>` is among them: those are this box's own
+// keyFields is what a push writes. No `spent:<month>` is among them: those are this store's own
 // counters, and an HSET here never clears a field it does not name.
 func keyFields(rec repository.KeyUpsert) map[string]any {
 	return map[string]any{
@@ -239,20 +277,16 @@ func int64Field(h map[string]string, field string) int64 {
 //
 // KEYS[1] adjust:<id>, KEYS[2] key:<meter id>; ARGV[1] delta, ARGV[2] seconds to keep the id,
 // ARGV[3] the month's spent field (a total key's spend lands under spent:total instead)
-var adjustScript = redis.NewScript(`
+var adjustScript = redis.NewScript(spendLua + `
 if redis.call('EXISTS', KEYS[2]) == 0 then
   return {'0', -1}
 end
-local field = ARGV[3]
-if redis.call('HGET', KEYS[2], 'budget_window') == 'total' then
-  field = 'spent:total'
-end
+local field = spent_field(KEYS[2], ARGV[3])
 if redis.call('EXISTS', KEYS[1]) == 1 then
-  return {redis.call('HGET', KEYS[2], field) or '0', 0}
+  return {spent(KEYS[2], field), 0}
 end
-local spent = redis.call('HINCRBY', KEYS[2], field, ARGV[1])
 redis.call('SET', KEYS[1], '1', 'EX', ARGV[2])
-return {tostring(spent), 1}
+return {charge(KEYS[2], field, ARGV[1]), 1}
 `)
 
 const adjustKeep = 7 * 24 * 60 * 60
@@ -269,31 +303,77 @@ func (k keys) AdjustSpent(ctx context.Context, meterID, id string, delta int64) 
 	return spent, code == 1, code != -1, nil
 }
 
-// Spent reads every id's counter in one round trip, each off the field its window names: status
-// tells a key this store holds from one it does not, and a field never written reads 0.
+// spentScript answers what each key spent, in the order asked: false for a key the store does not
+// hold, 0 for one that never spent.
+//
+// KEYS key:<meter id>, ...; ARGV[1] the month's spent field
+var spentScript = redis.NewScript(spendLua + `
+local out = {}
+for i, key in ipairs(KEYS) do
+  out[i] = redis.call('EXISTS', key) == 1 and spent(key, spent_field(key, ARGV[1]))
+end
+return out
+`)
+
+// Spent reads every id's counter in one round trip, each off the field its window names.
 func (k keys) Spent(ctx context.Context, ids []string) (map[string]int64, error) {
-	now := time.Now()
-	month, total := spentFieldFor(domain.WindowMonth, now), spentFieldFor(domain.WindowTotal, now)
-	cmds, err := pipelined(ctx, k.rdb, len(ids), func(p redis.Pipeliner, i int) {
-		p.HMGet(ctx, "key:"+ids[i], "status", "budget_window", month, total)
-	})
+	out := map[string]int64{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	records := make([]string, len(ids))
+	for i, id := range ids {
+		records[i] = "key:" + id
+	}
+	res, err := spentScript.Run(ctx, k.rdb, records, spentFieldFor(domain.WindowMonth, time.Now())).Slice()
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]int64{}
-	for i, cmd := range cmds {
-		vals := cmd.(*redis.SliceCmd).Val()
-		if len(vals) != 4 || vals[0] == nil {
-			continue
+	for i, answer := range res {
+		if text, held := answer.(string); held {
+			out[ids[i]], _ = strconv.ParseInt(text, 10, 64)
 		}
-		window, _ := vals[1].(string)
-		text, _ := vals[2].(string)
-		if strings.TrimSpace(window) == domain.WindowTotal {
-			text, _ = vals[3].(string)
-		}
-		out[ids[i]], _ = strconv.ParseInt(text, 10, 64)
 	}
 	return out, nil
+}
+
+// carryScript raises each key's spend record to what the key's own record counts, field by field,
+// and never lowers one.
+//
+// KEYS key:<meter id>, ...
+var carryScript = redis.NewScript(spendLua + `
+for _, key in ipairs(KEYS) do
+  local record = spend_record(key)
+  local own = record and redis.call('HGETALL', key) or {}
+  for i = 1, #own, 2 do
+    if string.sub(own[i], 1, 6) == 'spent:' then
+      local carried = redis.call('HGET', record, own[i]) or '0'
+      if tonumber(own[i + 1]) > tonumber(carried) then
+        redis.call('HSET', record, own[i], own[i + 1])
+      end
+    end
+  end
+end
+return #KEYS
+`)
+
+// CarrySpend runs carryScript over every key record, so a key keeps what it spent when its record
+// goes. Safe to run again: a counter already carried is left alone.
+func (k keys) CarrySpend(ctx context.Context) (int, error) {
+	ids, err := scanKeys(ctx, k.rdb, "key:")
+	if err != nil {
+		return 0, err
+	}
+	for chunk := range slices.Chunk(ids, pipelineChunk) {
+		records := make([]string, len(chunk))
+		for i, id := range chunk {
+			records[i] = "key:" + id
+		}
+		if err := carryScript.Run(ctx, k.rdb, records).Err(); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
 }
 
 func flag(b bool) string {

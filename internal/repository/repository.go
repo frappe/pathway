@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
@@ -29,6 +28,9 @@ type Keys interface {
 	// Spent answers each id's spend this month in nano-USD, ids the store does not hold left out:
 	// the control plane's figure for a cap check, off the counter the cap is gated on.
 	Spent(ctx context.Context, ids []string) (map[string]int64, error)
+	// CarrySpend brings what a build from before spend:<key prefix> counted on each key's own
+	// record under its prefix, never lowering a counter. → how many key records it read.
+	CarrySpend(ctx context.Context) (int, error)
 }
 
 // Holder is a credential and what stands behind it, as the store read them.
@@ -230,23 +232,6 @@ type KeyUpsert struct {
 	Limits       string // the team's as an older control plane pushed them here; blank = the team record's
 	KeyLimits    string // rows of the key's own as an older control plane pushed them; blank = the team record's
 	CapMessage   string // the 402 text as an older control plane pushed it here; the team record's otherwise
-	// Former is the ids this key had before its secret was rotated, comma list. A state push moves
-	// the record a store still holds under one of them to MeterID, so its spend stays with the key.
-	Former string
-}
-
-// FormerHeld is the id a store holds this key under from before a rotation: "" when it holds
-// MeterID already, or none of Former.
-func (k KeyUpsert) FormerHeld(holds func(id string) bool) string {
-	if holds(k.MeterID) {
-		return ""
-	}
-	for _, id := range strings.Split(k.Former, ",") {
-		if id = strings.TrimSpace(id); id != "" && holds(id) {
-			return id
-		}
-	}
-	return ""
 }
 
 type GroupUpsert struct {

@@ -44,8 +44,14 @@ Every admin endpoint is gated on `X-Grove-Admin-Token`, compared in constant tim
 
 `GET /grove-admin/spent?ids=a,b` answers `{"<id>": nano-USD}`: each key's spend this month on this
 store, by the id the control plane pushed it under, off the counter the cap is gated on
-(`spent:<month>` on `key:<id>`). A key not held here is left out. One pipelined read, the drains
-untouched: the figure a cap check is made on.
+(`spent:<month>` in `spend:<key prefix>`, or on `key:<id>` when that is larger). A key not held
+here is left out. One script, the drains untouched: the figure a cap check is made on.
+
+`POST /grove-admin/migrate` runs this binary's one-off changes to what the store already holds and
+answers `{"migrations": ["<what one did>", ...]}`. Each is safe to run again. The control plane
+calls it while it updates the box; 409 unless the box is in maintenance with nothing in flight.
+The one it runs today raises each key record's `spent:` fields into `spend:<key prefix>`, never
+lowering one, for the release that moved spend there.
 
 `GET /grove-admin/usage[?keys=p1,p2]` answers `{"drains": {"<drain id>": {"<prefix>": {"<YYYY-MM-DD>":
 hash}}}}` and deletes nothing. A live counter is one key's usage for one UTC day — the day this box

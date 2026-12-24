@@ -45,9 +45,6 @@ type adminKey struct {
 	// CapMessage is what the 402 says once the key's cap is spent, as a control plane from before
 	// team records pushed it on each key; the team record's holds once there is one.
 	CapMessage string `json:"cap_message"`
-	// Former is the key hashes this key had before its secret was rotated, a comma list; absent
-	// for a key never rotated.
-	Former string `json:"former"`
 }
 
 // upsert refuses a limit this binary cannot read, the way decodeBody refuses a field it does not
@@ -66,7 +63,7 @@ func (k adminKey) upsert() (repository.KeyUpsert, error) {
 		MeterID: k.KeyHash, Prefix: k.Prefix, Team: k.Team, Status: k.Status, Groups: k.Group,
 		Allow: k.Allow, Deny: k.Deny, Limited: k.Limited, LogPayloads: k.LogPayloads,
 		Geography: k.Geography, Budget: k.Budget, BudgetWindow: k.BudgetWindow, Limits: k.Limits,
-		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage, Former: k.Former,
+		KeyLimits: k.KeyLimits, CapMessage: k.CapMessage,
 	}, nil
 }
 
@@ -414,6 +411,23 @@ func (s *Server) handleAdminSpendAdjust(w http.ResponseWriter, r *http.Request) 
 	default:
 		respond.JSON(w, map[string]any{"spent": spent, "applied": applied})
 	}
+}
+
+// POST /grove-admin/migrate — run this binary's one-off changes to what the store already holds,
+// each safe to run again, and answer a line for each. Refused unless this box is in maintenance
+// with nothing running: the build it replaced may still be writing the old shape.
+func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
+	if running := s.inFlight.Load(); !s.inMaintenance() || running != 0 {
+		respond.Error(w, http.StatusConflict, "migrations run only in maintenance with no request in flight")
+		return
+	}
+	// ponytail: the one there is. Goes with the key record's own spent fields (spendLua).
+	read, err := s.provisioning.CarrySpend(r.Context())
+	if err != nil {
+		respond.Error(w, http.StatusInternalServerError, "key store error")
+		return
+	}
+	respond.JSON(w, map[string]any{"migrations": []string{fmt.Sprintf("spend carried under the key prefix for %d keys", read)}})
 }
 
 func (s *Server) deleteRecords(w http.ResponseWriter, r *http.Request, remove func(context.Context, []string) (int, error)) {

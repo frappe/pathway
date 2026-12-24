@@ -385,3 +385,67 @@ func TestATotalKeySpendsUnderOneField(t *testing.T) {
 		t.Errorf("after the window was dropped: spent %d window %q, want 0 and blank", holder.Key.Spent, holder.Key.BudgetWindow)
 	}
 }
+
+// A build from before spend:<key prefix> counted on the key record. That counter still gates the
+// key, a charge lands in both, CarrySpend raises the prefix's record and lowers nothing, and the
+// key then keeps its spend when it comes back under a new id.
+func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
+	client, state := liveStore(t)
+	ctx := context.Background()
+	push := func(id string) {
+		t.Helper()
+		buckets := map[string]repository.KeyBucket{domain.BucketOf("aa"): {}}
+		buckets[domain.BucketOf(id)] = repository.KeyBucket{Hash: "kh-" + id, Records: []repository.KeyUpsert{{
+			MeterID: id, Prefix: "abc", Status: "active", Budget: 1_000, BudgetWindow: domain.WindowTotal,
+		}}}
+		if _, err := state.Apply(ctx, repository.StatePush{Keys: buckets}); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+	}
+	spentOf := func(id string) int64 {
+		t.Helper()
+		holder, _, err := client.Store().Keys.Resolve(ctx, id)
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		return holder.Key.Spent
+	}
+	push("aa")
+	client.rdb.HSet(ctx, "key:aa", "spent:total", "900", "spent:2000-01", "60")
+	client.rdb.HSet(ctx, "spend:abc", "spent:2000-01", "70")
+	if spent := spentOf("aa"); spent != 900 {
+		t.Fatalf("a counter on the key record alone reads %d, want 900", spent)
+	}
+
+	if err := client.Store().Usage.Accrue(ctx, liveAccrual("abc", "aa", 50)); err != nil {
+		t.Fatalf("Accrue: %v", err)
+	}
+	own, carried := client.rdb.HGet(ctx, "key:aa", "spent:total").Val(), client.rdb.HGet(ctx, "spend:abc", "spent:total").Val()
+	if own != "950" || carried != "50" || spentOf("aa") != 950 {
+		t.Fatalf("after a charge: key record %q, spend record %q, read %d; want 950, 50, 950", own, carried, spentOf("aa"))
+	}
+
+	for range 2 {
+		if read, err := client.Store().Keys.CarrySpend(ctx); err != nil || read != 1 {
+			t.Fatalf("CarrySpend = %d, %v; want the one key record read", read, err)
+		}
+	}
+	if h := client.rdb.HGetAll(ctx, "spend:abc").Val(); h["spent:total"] != "950" || h["spent:2000-01"] != "70" {
+		t.Fatalf("carried = %v, want total 950 and the month left at 70", h)
+	}
+
+	push("bb")
+	if client.rdb.Exists(ctx, "key:aa").Val() != 0 || spentOf("bb") != 950 {
+		t.Fatalf("under its new id the key reads %d, want the 950 it spent", spentOf("bb"))
+	}
+
+	// The record goes in one push and the key comes back in a later one: its spend was kept.
+	gone := repository.StatePush{Keys: map[string]repository.KeyBucket{domain.BucketOf("bb"): {}}}
+	if _, err := state.Apply(ctx, gone); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	push("cc")
+	if client.rdb.Exists(ctx, "key:bb").Val() != 0 || spentOf("cc") != 950 {
+		t.Fatalf("back in a later push the key reads %d, want the 950 it spent", spentOf("cc"))
+	}
+}
