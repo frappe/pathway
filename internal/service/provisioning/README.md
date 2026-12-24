@@ -47,10 +47,11 @@ store, by the id the control plane pushed it under, off the counter the cap is g
 (`spent:<month>` in `spend:<key prefix>`, or on `key:<id>` when that is larger). A key not held
 here is left out. One script, the drains untouched: the figure a cap check is made on.
 
-`POST /grove-admin/spend-carry` answers `{"keys": n}`, the key records it read: each one's
-`spent:` fields are raised into `spend:<key prefix>`, never lowered. A one-off for the release that
-moved spend there, run by the control plane while it updates the box. 409 unless the box is in
-maintenance with nothing in flight.
+`POST /grove-admin/migrate` runs this binary's one-off changes to what the store already holds and
+answers `{"migrations": ["<what one did>", ...]}`. Each is safe to run again. The control plane
+calls it while it updates the box; 409 unless the box is in maintenance with nothing in flight.
+The one it runs today raises each key record's `spent:` fields into `spend:<key prefix>`, never
+lowering one, for the release that moved spend there.
 
 `GET /grove-admin/usage[?keys=p1,p2]` answers `{"drains": {"<drain id>": {"<prefix>": {"<YYYY-MM-DD>":
 hash}}}}` and deletes nothing. A live counter is one key's usage for one UTC day — the day this box

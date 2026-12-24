@@ -78,9 +78,9 @@ record outlives its key (about 100 bytes a revoked key). The key's own record ho
 `spent:` fields, from before `spend:` existed: a charge and an adjustment move both, and every read
 takes the larger. A build from before the split therefore comes back to whole counters, except for
 a key rotated since, whose new record counts from the rotation; and what that build counts on a
-shared store still gates the key. `POST /grove-admin/spend-carry` raises each spend record to its
-key record's fields, never lowering one: the one-off that brings the old counters across, which a
-key needs before its first rotation. It answers 409 unless the box is in maintenance with no
+shared store still gates the key. `CarrySpend` raises each spend record to its key record's fields,
+never lowering one: the one-off that brings the old counters across, which a key needs before its
+first rotation. `POST /grove-admin/migrate` runs it, and only on a box in maintenance with no
 request in flight, so nothing from before the split is still charging the key records. While both
 are read, a correction below zero on one of them is hidden by the other: the key is gated early,
 never late.
