@@ -30,7 +30,7 @@ type Service struct {
 	// Now is the clock the limit windows are read off. A field so a test can move it.
 	Now func() time.Time
 
-	// sessions is the realtime sessions each team holds open through this gateway.
+	// sessions is the realtime sessions open through this gateway, by Holder.Counter.
 	// ponytail: counted in this process, so a geography running two gateways allows the cap on
 	// each. Count in the store, under a lease a dead gateway cannot hold, once one runs two.
 	sessionsMu sync.Mutex
@@ -41,23 +41,35 @@ func New(keys repository.Keys, groups repository.Groups, limits repository.Limit
 	return &Service{keys: keys, groups: groups, limits: limits, Now: time.Now, sessions: map[string]int64{}}
 }
 
-// OpenSession counts a realtime session the key's team opens, and hands back what counts it
-// closed. A team already holding its MaxRealtimeSessions open is refused with a 429: nothing says
-// when one will close, so it names no Retry-After. Every session is counted, capped or not, so a
-// cap pushed later holds against the ones already open.
-func (s *Service) OpenSession(id Identity) (closed func(), err error) {
-	team, ceiling := id.Key.Team, id.Key.MaxRealtimeSessions
+// OpenSession counts a realtime session the key opens on model, and hands back what counts it
+// closed. It is counted where requests are: under the team on that model, and under the key. One
+// already holding its concurrent_sessions open is refused with a 429: nothing says when a session
+// will close, so it names no Retry-After.
+func (s *Service) OpenSession(id Identity, model string) (closed func(), err error) {
+	holders := domain.SessionHolders(id.Key, model)
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
-	if ceiling > 0 && s.sessions[team] >= ceiling {
-		return nil, domain.Deny(429, fmt.Sprintf("realtime session limit reached: %d open at once", ceiling))
+	for _, holder := range holders {
+		for _, limit := range holder.Limits {
+			if s.sessions[holder.Counter()] >= limit.Value {
+				on := ""
+				if holder.Model != "" {
+					on = " on " + holder.Model
+				}
+				return nil, domain.Deny(429, fmt.Sprintf("concurrent session limit reached: %d open at once%s", limit.Value, on))
+			}
+		}
 	}
-	s.sessions[team]++
+	for _, holder := range holders {
+		s.sessions[holder.Counter()]++
+	}
 	return func() {
 		s.sessionsMu.Lock()
 		defer s.sessionsMu.Unlock()
-		if s.sessions[team]--; s.sessions[team] <= 0 {
-			delete(s.sessions, team)
+		for _, holder := range holders {
+			if s.sessions[holder.Counter()]--; s.sessions[holder.Counter()] <= 0 {
+				delete(s.sessions, holder.Counter())
+			}
 		}
 	}, nil
 }

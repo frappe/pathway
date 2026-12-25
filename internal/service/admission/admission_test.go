@@ -269,44 +269,69 @@ func TestAdmitCountsUnderTheTeamAndModel(t *testing.T) {
 	}
 }
 
-// The cap is the team's: its keys draw on one count, and a session counted closed frees its slot.
-func TestATeamAtItsSessionCapIsRefusedUntilOneCloses(t *testing.T) {
+// The team's cap counts on one model: its keys draw on one count there, another model has its own,
+// and a session counted closed frees its slot.
+func TestATeamAtItsSessionCapOnAModelIsRefusedUntilOneCloses(t *testing.T) {
 	svc := serviceOver(memory.New())
-	one := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "abc123", MaxRealtimeSessions: 2}}
-	other := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "def456", MaxRealtimeSessions: 2}}
+	capped := []domain.Limit{{Metric: domain.LimitSessions, Value: 2, Model: "luna"}}
+	one := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "abc123", Limits: capped}}
+	other := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "def456", Limits: capped}}
 
-	closed, err := svc.OpenSession(one)
+	closed, err := svc.OpenSession(one, "luna")
 	if err != nil {
 		t.Fatalf("first session: %v", err)
 	}
-	if _, err := svc.OpenSession(other); err != nil {
+	if _, err := svc.OpenSession(other, "luna"); err != nil {
 		t.Fatalf("second session, on the team's other key: %v", err)
 	}
 	var denial domain.Denial
-	if _, err := svc.OpenSession(one); !errors.As(err, &denial) || denial.Status != 429 || denial.RetryAfter != 0 ||
-		!strings.Contains(denial.Reason, "2 open at once") {
-		t.Fatalf("third session: err = %v, want a 429 naming the cap and no Retry-After", err)
+	if _, err := svc.OpenSession(one, "luna"); !errors.As(err, &denial) || denial.Status != 429 || denial.RetryAfter != 0 ||
+		!strings.Contains(denial.Reason, "2 open at once on luna") {
+		t.Fatalf("third session: err = %v, want a 429 naming the cap and the model, and no Retry-After", err)
 	}
-	if _, err := svc.OpenSession(Identity{Key: domain.KeyRecord{Team: "T-2", MaxRealtimeSessions: 1}}); err != nil {
+	if _, err := svc.OpenSession(one, "other"); err != nil {
+		t.Fatalf("a session on a model the cap does not name: %v", err)
+	}
+	if _, err := svc.OpenSession(Identity{Key: domain.KeyRecord{Team: "T-2", Limits: capped}}, "luna"); err != nil {
 		t.Fatalf("another team's session: %v", err)
 	}
 
 	closed()
-	if _, err := svc.OpenSession(other); err != nil {
+	if _, err := svc.OpenSession(other, "luna"); err != nil {
 		t.Fatalf("a session after one closed: %v", err)
 	}
 }
 
-// A team with no cap is counted all the same, so a cap pushed later holds against what is open.
+// A key's own cap counts every model together, and a refused session is counted nowhere.
+func TestAKeysOwnSessionCapCountsEveryModelTogether(t *testing.T) {
+	svc := serviceOver(memory.New())
+	id := Identity{Key: domain.KeyRecord{Team: "T-1", KeyPrefix: "abc123", KeyLimits: []domain.Limit{{Metric: domain.LimitSessions, Value: 1}}}}
+	closed, err := svc.OpenSession(id, "luna")
+	if err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+	for range 2 {
+		if _, err := svc.OpenSession(id, "other"); err == nil {
+			t.Fatal("a second session on another model passed the key's cap of 1")
+		}
+	}
+	closed()
+	if len(svc.sessions) != 0 {
+		t.Fatalf("sessions left counted = %v, want none", svc.sessions)
+	}
+}
+
+// A holder with no cap is counted all the same, so a cap pushed later holds against what is open.
 func TestACapPushedLaterCountsTheSessionsAlreadyOpen(t *testing.T) {
 	svc := serviceOver(memory.New())
 	uncapped := Identity{Key: domain.KeyRecord{Team: "T-1"}}
 	for range 3 {
-		if _, err := svc.OpenSession(uncapped); err != nil {
+		if _, err := svc.OpenSession(uncapped, "luna"); err != nil {
 			t.Fatalf("a team with no cap was refused: %v", err)
 		}
 	}
-	if _, err := svc.OpenSession(Identity{Key: domain.KeyRecord{Team: "T-1", MaxRealtimeSessions: 3}}); err == nil {
+	capped := Identity{Key: domain.KeyRecord{Team: "T-1", Limits: []domain.Limit{{Metric: domain.LimitSessions, Value: 3}}}}
+	if _, err := svc.OpenSession(capped, "luna"); err == nil {
 		t.Fatal("a fourth session passed a cap of 3 pushed with three already open")
 	}
 }

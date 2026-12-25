@@ -19,9 +19,14 @@ func TestParseLimits(t *testing.T) {
 	if limits, err := ParseLimits(""); err != nil || limits != nil {
 		t.Errorf("blank = %+v, %v; want none", limits, err)
 	}
+	// Sessions open at once count on no window, so the row names none.
+	sessions, err := ParseLimits("concurrent_sessions::5,concurrent_sessions::2:luna")
+	if err != nil || len(sessions) != 2 || sessions[0] != (Limit{LimitSessions, "", 5, ""}) || sessions[1] != (Limit{LimitSessions, "", 2, "luna"}) {
+		t.Errorf("sessions = %+v, %v", sessions, err)
+	}
 	for _, bad := range []string{
 		"requests:1m", "requests:1m:-1", "requests:1m:x", "requests:5m:10",
-		"input_tokens:1m:10", "requests:1m:10:",
+		"input_tokens:1m:10", "requests:1m:10:", "concurrent_sessions:1m:5", "requests::5",
 	} {
 		if _, err := ParseLimits(bad); err == nil {
 			t.Errorf("ParseLimits(%q) read; want an error", bad)
@@ -95,6 +100,37 @@ func TestHoldersSkipsWhatNamesNothing(t *testing.T) {
 	}
 	if _, err := ParseKeyLimits("requests:1m:5,requests:1h:9:luna"); err == nil {
 		t.Error("a key limit naming a model read; want an error")
+	}
+}
+
+// A cap on sessions open at once has no window, so no store may be handed one to count: Holders
+// leaves it out, and SessionHolders carries it alone, the row naming the model before the default.
+func TestSessionCapsCountApartFromTheWindowedLimits(t *testing.T) {
+	key := KeyRecord{
+		Team: "T-1", KeyPrefix: "abc",
+		Limits:    []Limit{{LimitRequests, "1m", 60, ""}, {LimitSessions, "", 5, ""}, {LimitSessions, "", 2, "luna"}},
+		KeyLimits: []Limit{{LimitSessions, "", 1, ""}},
+	}
+	for _, holder := range append(Holders(key, "luna"), FallbackHolders(key, "luna")...) {
+		if len(holder.Limits) != 1 || holder.Limits[0].Metric != LimitRequests {
+			t.Errorf("%s counts %+v, want its requests row alone", holder.Counter(), holder.Limits)
+		}
+	}
+	caps := map[string]int64{}
+	for _, model := range []string{"luna", "other"} {
+		for _, holder := range SessionHolders(key, model) {
+			if len(holder.Limits) != 1 {
+				t.Fatalf("%s caps = %+v, want one", holder.Counter(), holder.Limits)
+			}
+			caps[holder.Counter()] = holder.Limits[0].Value
+		}
+	}
+	if caps["team:T-1:luna"] != 2 || caps["team:T-1:other"] != 5 || caps["key:abc"] != 1 {
+		t.Errorf("caps = %v", caps)
+	}
+	// Uncapped holders are still handed back: their sessions are counted all the same.
+	if open := SessionHolders(KeyRecord{Team: "T-1", KeyPrefix: "abc"}, "luna"); len(open) != 2 || len(open[0].Limits)+len(open[1].Limits) != 0 {
+		t.Errorf("uncapped = %+v, want both holders and no cap", open)
 	}
 }
 
