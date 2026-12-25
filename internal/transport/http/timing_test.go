@@ -6,10 +6,14 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
 	"github.com/frappe/pathway/internal/config"
+	"github.com/frappe/pathway/internal/observability"
 )
 
 func group(t *testing.T, line map[string]any, name string) map[string]any {
@@ -235,5 +239,37 @@ func TestTheAccessLineSaysWhatWasAskedAndCounted(t *testing.T) {
 		if _, present := line[unread]; present {
 			t.Errorf("%s = %v on a request refused before its body was read", unread, line[unread])
 		}
+	}
+}
+
+// The line's leading keys are read by position outside this repo: the fleet's fail2ban filter walks
+// time, level, msg, version, remote, method, path, status to find a peer refused on the admin plane.
+// A key added or moved before status blinds it, so that filter changes in the same release.
+func TestTheAccessLineLeadsWithTheKeysTheBanFilterReads(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{}`))
+	path := filepath.Join(t.TempDir(), "access.log")
+	logs, closeLogs, err := observability.New(observability.Options{AccessLogPath: path, Version: "v0.0.0"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	server := newServer(t, f.store, config.Config{}, 0, func(s *Services) { s.Access = logs.Access })
+	listener, err := server.Handlers(config.Config{}, nil)
+	if err != nil {
+		t.Fatalf("Handlers: %v", err)
+	}
+	refused := httptest.NewRecorder()
+	listener.ServeHTTP(refused, httptest.NewRequest(http.MethodGet, "/grove-admin/state-hash", nil))
+	closeLogs()
+	if refused.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", refused.Code)
+	}
+	line, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the access log: %v", err)
+	}
+	leads := regexp.MustCompile(`^\{"time":"[^"]+","level":"info","msg":"access","version":"v0\.0\.0",` +
+		`"remote":"192\.0\.2\.1","method":"GET","path":"/grove-admin/state-hash","status":403,`)
+	if !leads.Match(line) {
+		t.Errorf("access line = %s, want time, level, msg, version, remote, method, path, status first", line)
 	}
 }
