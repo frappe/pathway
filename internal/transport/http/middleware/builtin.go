@@ -365,8 +365,8 @@ func serveNamed(next http.Handler, w http.ResponseWriter, r *http.Request, state
 	next.ServeHTTP(w, r)
 }
 
-// modelaccess is the grant check — the same decision /v1/models filters its list with — then, for
-// a realtime session, the caps on sessions open at once, and then the rate limits, which are per
+// modelaccess is the grant check — the same decision /v1/models filters its list with — then the
+// caps on sessions open at once, and then the rate limits, which are per
 // model and so could not run before the body: a request refused
 // the model does not use up a slot. A fallback is counted on its own model (nextFallback), so a
 // model over its limit is not refused here while the caller named others: route asks those first.
@@ -378,16 +378,16 @@ func newModelAccess(deps Deps) (Middleware, error) {
 				Deny(w, r, err)
 				return
 			}
-			// Before the rate limits: a connect refused at the session cap counts as no request.
-			if isUpgrade(r) {
-				closed, err := deps.Admission.OpenSession(state.Identity, state.Model)
-				if err != nil {
-					Deny(w, r, err)
-					return
-				}
-				// This handler returns when the session ends, a refused handshake included.
-				defer closed()
+			// Before the rate limits: one refused at the cap on sessions open at once counts as no
+			// request. Fallbacks are not asked: the slot is the request's, whichever model serves it.
+			closed, err := deps.Admission.OpenSession(state.Identity, state.Model)
+			if err != nil {
+				Deny(w, r, err)
+				return
 			}
+			// This handler returns when the request ends: the answer sent, a stream closed, a
+			// realtime session over or its handshake refused.
+			defer closed()
 			if err := deps.Admission.Admit(r.Context(), state.Identity, state.Model); err != nil {
 				// ponytail: a key's own limit holds on every model, yet each fallback is still asked
 				// and refused by it (MaxFallbacks store calls). Tell the two apart here if that costs.
