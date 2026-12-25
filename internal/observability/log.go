@@ -37,6 +37,9 @@ type Options struct {
 	// PayloadLogPath is the file opted-in users' prompts and outputs go to. Blank disables
 	// payload logging for the whole box, whatever the pushed per-user flags say.
 	PayloadLogPath string
+	// Version is said on every access line: which build served it is not otherwise in the shipped
+	// logs.
+	Version string
 }
 
 // New builds both loggers and returns a close for the files it opened.
@@ -86,6 +89,7 @@ func New(opts Options) (Loggers, func(), error) {
 		open = append(open, file)
 		loggers.Payload = slog.New(slog.NewJSONHandler(file, handlerOptions(slog.LevelInfo)))
 	}
+	loggers.Access = loggers.Access.With("version", opts.Version)
 	return loggers, closeAll, nil
 }
 
