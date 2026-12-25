@@ -160,21 +160,29 @@ func GeographyDenial(key KeyRecord, geography string) error {
 	return Deny(403, "this key is restricted to geography "+key.Geography)
 }
 
-// AddressDenial refuses a key used from an address outside its team's allowed ones. An address that
-// does not read is in none of them: fail closed.
+// AddressDenial refuses a key used from an address outside its team's allowed ones.
 func AddressDenial(key KeyRecord, address string) error {
-	if len(key.AllowedIPs) == 0 {
+	if AddressAllowed(key.AllowedIPs, address) {
 		return nil
+	}
+	return Deny(403, "this key is not allowed from "+address)
+}
+
+// AddressAllowed reports whether address is in one of the allowed ranges; none is anywhere. An
+// address that does not read is in none of them: fail closed.
+func AddressAllowed(allowed []netip.Prefix, address string) bool {
+	if len(allowed) == 0 {
+		return true
 	}
 	// An address this build cannot read is the zero Addr, which no prefix contains.
 	from, _ := netip.ParseAddr(address)
 	from = from.Unmap()
-	for _, allowed := range key.AllowedIPs {
-		if allowed.Contains(from) {
-			return nil
+	for _, prefix := range allowed {
+		if prefix.Contains(from) {
+			return true
 		}
 	}
-	return Deny(403, "this key is not allowed from "+address)
+	return false
 }
 
 // ParseAllowedIPs reads the comma list of CIDR ranges a push carries. An entry it cannot read is an

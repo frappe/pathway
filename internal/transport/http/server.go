@@ -5,6 +5,7 @@ package http
 import (
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -48,7 +49,8 @@ type Server struct {
 	// chain's own accesslog stage sees the outer State and steps aside.
 	logged middleware.Middleware
 
-	adminToken string
+	adminToken   string
+	adminAllowed []netip.Prefix
 	// contact is when the control plane last called an admin endpoint with the right token, unix
 	// seconds; 0 since this process started. It polls every tier on a fixed tick, so a growing age
 	// is a control plane that is gone, which no push-based signal says on a quiet fleet.
@@ -99,8 +101,9 @@ func New(cfg config.Config, svc Services, log *slog.Logger) *Server {
 			MaxBodyBytes: svc.MaxBodyBytes, IngressToken: cfg.IngressToken,
 			Geography: cfg.Geography,
 		},
-		adminToken: cfg.AdminToken,
-		isIngress:  cfg.IsIngress(),
+		adminToken:   cfg.AdminToken,
+		adminAllowed: cfg.AdminAllowedIPs,
+		isIngress:    cfg.IsIngress(),
 	}
 	server.deps.InFlight = &server.inFlight
 	if svc.Proxy != nil {
@@ -249,10 +252,10 @@ func (s *Server) AdminHandler() http.Handler {
 	return mux
 }
 
-// admin gates a control-plane endpoint on the token and, once it passes, stamps the contact: the
-// call itself is the control plane saying it is alive, whatever it then asks.
+// admin gates a control-plane endpoint on the caller's address and the token and, once both pass,
+// stamps the contact: the call itself is the control plane saying it is alive, whatever it then asks.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
-	return adminAuth(s.adminToken, func(w http.ResponseWriter, r *http.Request) {
+	return adminAuth(s.adminToken, s.adminAllowed, func(w http.ResponseWriter, r *http.Request) {
 		s.contact.Store(time.Now().Unix())
 		next(w, r)
 	})
