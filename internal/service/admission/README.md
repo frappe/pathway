@@ -6,7 +6,7 @@ groups' grants are unioned into one before the gates run, so every gate reads on
 
 **The key is the policy; the team is the verdict.** Everything that is the key's — models,
 geography, its own rate limits, and the cap it spends against — sits on the key. What is the
-team's — `limited` (its balance is spent), `log_payloads`, the cap on realtime sessions open at once, and the rate limits a key with none of its own runs under — sits on `team:<Central
+team's — `limited` (its balance is spent), `log_payloads`, and the rate limits a key with none of its own runs under — sits on `team:<Central
 Team>`, one record however many keys the team holds, so suspending a team is one write. The cap and
 its counter stay on the key: a key lives on one geography's store, that store holds the key's whole
 cap and counts all its spend, so the gate is exact however many other keys the team holds
@@ -78,7 +78,7 @@ key at its ceiling is refused by each fallback in turn and gets its 429 all the 
 
 | | |
 |---|---|
-| Metrics | `requests` — counted as the request is admitted. `total_tokens` — prompt + completion as the answer reports them, cache reads included |
+| Metrics | `requests` — counted as the request is admitted. `total_tokens` — prompt + completion as the answer reports them, cache reads included. `concurrent_sessions` — no window, see [Sessions open at once](#sessions-open-at-once) |
 | Windows | `1m` `1h` `1d` `1M`. They reset on the UTC clock (top of the minute, the hour, midnight, the 1st), not from the holder's first request |
 | Counter | `lim:<team\|key>:<id>:<model>:<metric>:<window>:<bucket>`, kept two windows. Bucket = `floor(unix / seconds)`, or `2026-10` for the month |
 | Refusal | 429 `rate limit exceeded: 200 requests per 1m on openai/gpt-6-luna` (`rate_limit_error`; no `on …` for a key's own limit, which counts every model together), `Retry-After` = seconds to the window's end — the next window's, when this one reached twice its ceiling and so spent that too — and `X-Should-Retry: false` beside it when that is over a minute away. Over several limits at once, the one that resets last is named. The access line's `reason` (and an attempt line's) is the same text |
@@ -109,20 +109,25 @@ it and separate on a gateway with its own Redis. The limit store failing is a 50
 limits; one without never reads it. A push carrying a limit this binary cannot read is refused 400,
 naming the key.
 
-## Realtime sessions open at once
+## Sessions open at once
 
-`max_realtime_sessions` on the team's record caps how many realtime sessions its keys hold open
-together, every key and model counted as one; 0 or absent is no cap. `modelaccess` checks it on a
-WebSocket upgrade, after the grant and before the rate limits, so a connect refused here counts as
-no request. Past the cap the handshake itself is answered 429 `realtime session limit reached: 5
-open at once`, with no `Retry-After`: nothing says when a session will close. The slot is given
-back when the session ends, however it ends, a refused upstream handshake included.
+`concurrent_sessions` is a limit row like the others, in the same two lists, with its window left
+blank since it counts none: `concurrent_sessions::5` or, for one model, `concurrent_sessions::2:morph/transcribe-live`.
+It caps the realtime sessions a holder has open at once, and resolves as every row does: the
+team's counts per model, the row naming the model standing in for the one naming none; a key's own
+counts every model together. A value of 0 is no cap.
+
+`modelaccess` checks it on a WebSocket upgrade, after the grant and before the rate limits, so a
+connect refused here counts as no request. Past the cap the handshake itself is answered 429
+`concurrent session limit reached: 5 open at once on morph/transcribe-live` (no `on …` for a
+key's own), with no `Retry-After`: nothing says when a session will close. The slot is given back
+when the session ends, however it ends, a refused upstream handshake included.
 
 Every session is counted, capped or not, so a cap pushed later holds against the sessions already
-open; it closes none of them. The connect rate is the rate limits' business: a connect is one
+open; it closes none of them. The connect rate is the `requests` rows' business: a connect is one
 request on the model.
 
-Scope: the count is this process's own (`Service.OpenSession`), not the store's. A restart drops
-its sessions and their counts together, so nothing leaks; a geography running two gateways allows
-the cap on each. An idle session holds its slot until it closes or reaches
-`realtime_max_duration`.
+Scope: the count is this process's own (`Service.OpenSession`), not the store's, and the store's
+limit scripts are never handed these rows. A restart drops its sessions and their counts together,
+so nothing leaks; a geography running two gateways allows the cap on each. An idle session holds
+its slot until it closes or reaches `realtime_max_duration`.

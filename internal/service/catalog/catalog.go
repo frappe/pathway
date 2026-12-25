@@ -42,15 +42,16 @@ func (s *Service) ForIdentity(ctx context.Context, id admission.Identity, dialec
 		if i := slices.IndexFunc(rows, func(route domain.Route) bool {
 			return route.IsPriced() && route.SpeaksDialect(dialect)
 		}); i >= 0 {
-			out = append(out, Listed{ID: model, SupportedReasoningEfforts: rows[i].SupportedReasoningEfforts})
+			out = append(out, Listed{ID: model, DisplayName: rows[i].DisplayName, SupportedReasoningEfforts: rows[i].SupportedReasoningEfforts})
 		}
 	}
 	return out, nil
 }
 
-// Listed is one model a key may see. Every row of a model carries the same stamp, so the efforts
-// are read off the row that let it in.
+// Listed is one model a key may see. Every row of a model carries the same stamp, so the display
+// name and the efforts are read off the row that let it in.
 type Listed struct {
 	ID                        string
+	DisplayName               string // blank when the control plane pushed none
 	SupportedReasoningEfforts []string
 }

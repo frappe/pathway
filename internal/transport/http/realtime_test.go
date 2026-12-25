@@ -395,14 +395,14 @@ func TestAProviderRealtimeRouteRewritesModelPreservesQueryAndMeters(t *testing.T
 	}
 }
 
-// The team's cap on sessions open at once refuses the handshake itself, and counts no request; a
-// session that ends, however it ends, gives its slot back.
+// The team's cap on sessions open at once on the model refuses the handshake itself, and counts no
+// request; a session that ends, however it ends, gives its slot back.
 func TestARealtimeUpgradePastTheTeamsSessionCapIsRefused(t *testing.T) {
 	store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
-	store.Teams["test-team"] = domain.TeamRecord{
-		MaxRealtimeSessions: 1,
-		Limits:              []domain.Limit{{Metric: domain.LimitRequests, Window: "1d", Value: 2}},
-	}
+	store.Teams["test-team"] = domain.TeamRecord{Limits: []domain.Limit{
+		{Metric: domain.LimitSessions, Value: 1, Model: "nemotron-asr"},
+		{Metric: domain.LimitRequests, Window: "1d", Value: 2},
+	}}
 	front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0))
 	t.Cleanup(front.Close)
 
@@ -415,7 +415,7 @@ func TestARealtimeUpgradePastTheTeamsSessionCapIsRefused(t *testing.T) {
 		resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
 		body, _ := io.ReadAll(resp.Body)
 		conn.Close()
-		if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "realtime session limit reached: 1 open at once") {
+		if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "concurrent session limit reached: 1 open at once on nemotron-asr") {
 			first.Close()
 			t.Fatalf("a session past the cap: status = %d, body = %s", resp.StatusCode, body)
 		}
@@ -430,7 +430,7 @@ func TestARealtimeUpgradePastTheTeamsSessionCapIsRefused(t *testing.T) {
 		if resp.StatusCode == http.StatusSwitchingProtocols {
 			return
 		}
-		if !strings.Contains(string(body), "realtime session limit") || time.Now().After(deadline) {
+		if !strings.Contains(string(body), "concurrent session limit") || time.Now().After(deadline) {
 			t.Fatalf("after the first session closed: status = %d, body = %s", resp.StatusCode, body)
 		}
 	}

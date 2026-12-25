@@ -16,6 +16,10 @@ import (
 const (
 	LimitRequests = "requests"
 	LimitTokens   = "total_tokens"
+	// LimitSessions caps the realtime sessions a holder has open at once. It counts on no window,
+	// so its rows leave theirs blank ("concurrent_sessions::<value>[:model]") and the store never
+	// sees them: admission counts them (SessionHolders).
+	LimitSessions = "concurrent_sessions"
 )
 
 // limitWindows is every window a limit may reset on, in seconds. The month is the calendar's.
@@ -24,7 +28,7 @@ var limitWindows = map[string]int64{"1m": 60, "1h": 3600, "1d": 86400, "1M": 0}
 // Limit caps one metric over one window, pushed as "<metric>:<window>:<value>" or, for one model
 // alone, "<metric>:<window>:<value>:<model>". A blank Model is the holder's default on every
 // model; a row naming one stands in for it there (LimitsFor). A Value of 0 is no limit: the row
-// still stands in, and counts nothing. A window resets on the UTC clock —
+// still stands in, and counts nothing. LimitSessions alone has no window. A window resets on the UTC clock —
 // top of the minute, the hour, midnight, the 1st — not from the holder's first request.
 // ponytail: a fixed window lets twice the ceiling through across its boundary. The last bucket is
 // kept two windows (Bucket): weigh it into the check if bursts hurt.
@@ -50,7 +54,14 @@ func ParseLimits(list string) ([]Limit, error) {
 		}
 		value, err := strconv.ParseInt(parts[2], 10, 64)
 		_, known := limitWindows[parts[1]]
-		if err != nil || value < 0 || !known || (parts[0] != LimitRequests && parts[0] != LimitTokens) {
+		switch parts[0] {
+		case LimitRequests, LimitTokens:
+		case LimitSessions:
+			known = parts[1] == ""
+		default:
+			known = false
+		}
+		if err != nil || value < 0 || !known {
 			return nil, fmt.Errorf("limit %q: unknown metric or window, or a value below zero", entry)
 		}
 		limit := Limit{Metric: parts[0], Window: parts[1], Value: value}
@@ -151,12 +162,34 @@ func (h Holder) Counter() string {
 	return h.Kind + ":" + h.ID + ":" + h.Model
 }
 
+// windowed is on less its caps on sessions open at once, which have no window to count in. It
+// filters in place: on is LimitsFor's own slice.
+func windowed(on []Limit) []Limit {
+	kept := on[:0]
+	for _, limit := range on {
+		if limit.Metric != LimitSessions {
+			kept = append(kept, limit)
+		}
+	}
+	return kept
+}
+
+// SessionHolders is who a realtime session key opens on model is counted against, each with its
+// cap on sessions open at once if it has one: the team on that model, and the key on every model
+// together. Both always, capped or not, so a cap pushed later holds against what is already open.
+func SessionHolders(key KeyRecord, model string) []Holder {
+	return []Holder{
+		{Kind: HolderTeam, ID: key.Team, Model: model, Limits: LimitsOn(LimitsFor(key.Limits, model), LimitSessions)},
+		{Kind: HolderKey, ID: key.KeyPrefix, Limits: LimitsOn(LimitsFor(key.KeyLimits, ""), LimitSessions)},
+	}
+}
+
 // Holders is what counts for key on model: the team's rows resolved for the model, and the key's,
 // the rows naming no model, which count every model together. Only those that name something.
-// None = nothing to count, no store call.
+// None = nothing to count, no store call. The caps on sessions open at once are SessionHolders'.
 func Holders(key KeyRecord, model string) []Holder {
 	holders := FallbackHolders(key, model)
-	if own := LimitsFor(key.KeyLimits, ""); len(own) > 0 {
+	if own := windowed(LimitsFor(key.KeyLimits, "")); len(own) > 0 {
 		holders = append(holders, Holder{Kind: HolderKey, ID: key.KeyPrefix, Limits: own})
 	}
 	return holders
@@ -165,7 +198,7 @@ func Holders(key KeyRecord, model string) []Holder {
 // FallbackHolders is what a fallback to model counts on top of the request's own admission: the
 // team's rows for that model. The key's limits were counted when the request was admitted.
 func FallbackHolders(key KeyRecord, model string) []Holder {
-	if on := LimitsFor(key.Limits, model); len(on) > 0 {
+	if on := windowed(LimitsFor(key.Limits, model)); len(on) > 0 {
 		return []Holder{{Kind: HolderTeam, ID: key.Team, Model: model, Limits: on}}
 	}
 	return nil

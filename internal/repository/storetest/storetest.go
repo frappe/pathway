@@ -41,7 +41,6 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AKeyUnderANewIDKeepsItsSpend", aKeyUnderANewIDKeepsItsSpend},
 		{"CarrySpendMovesNoCounterAlreadyCarried", carrySpendMovesNoCounterAlreadyCarried},
 		{"ATeamCarriesItsAllowedIPs", aTeamCarriesItsAllowedIPs},
-		{"ATeamCarriesItsSessionCap", aTeamCarriesItsSessionCap},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
 		{"AnAccrualWithNoIDIsRefused", anAccrualWithNoIDIsRefused},
@@ -435,22 +434,6 @@ func aTeamCarriesItsAllowedIPs(t *testing.T, store repository.Store) {
 		holder, _, err := store.Keys.Resolve(ctx, "k1")
 		if err != nil || holder.Team == nil || len(holder.Team.AllowedIPs) != c.want {
 			t.Fatalf("pushed %q: team = %+v, %v; want %d ranges", c.list, holder.Team, err, c.want)
-		}
-	}
-}
-
-// A team's pushed cap on realtime sessions reads back beside its key, and a push without one lifts it.
-func aTeamCarriesItsSessionCap(t *testing.T, store repository.Store) {
-	must(t, store.Keys.Upsert(ctx, heldBy("T-1")))
-	for _, want := range []int64{4, 0} {
-		rec := repository.TeamUpsert{Team: "T-1", MaxRealtimeSessions: want}
-		_, err := store.State.Apply(ctx, repository.StatePush{Teams: map[string]repository.TeamBucket{
-			domain.BucketOf("T-1"): {Hash: "h", Records: []repository.TeamUpsert{rec}},
-		}})
-		must(t, err)
-		holder, _, err := store.Keys.Resolve(ctx, "k1")
-		if err != nil || holder.Team == nil || holder.Team.MaxRealtimeSessions != want {
-			t.Fatalf("pushed %d: team = %+v, %v", want, holder.Team, err)
 		}
 	}
 }

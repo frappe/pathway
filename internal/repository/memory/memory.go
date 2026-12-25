@@ -136,7 +136,7 @@ func (s *Store) putTeam(rec repository.TeamUpsert) {
 	allowedIPs, _ := domain.ParseAllowedIPs(rec.AllowedIPs)
 	s.Teams[rec.Team] = domain.TeamRecord{
 		Limited: rec.Limited, LogPayloads: rec.LogPayloads, Limits: limits, KeyLimits: keyLimits,
-		CapMessage: rec.CapMessage, AllowedIPs: allowedIPs, MaxRealtimeSessions: rec.MaxRealtimeSessions,
+		CapMessage: rec.CapMessage, AllowedIPs: allowedIPs,
 	}
 }
 
