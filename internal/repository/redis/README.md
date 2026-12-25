@@ -126,6 +126,9 @@ any other path is nobody's to refuse. The inputs are read only for a fallback, w
 when it lacks what the request carries (see [Fallback models](../../service/routing/README.md#fallback-models)). A row that declares nothing — one pushed before
 the control plane said — is unrestricted and not judged. There is no `modality` field: a push
 that carries one is refused like any unknown field.
+`display_name` is the model's name for a person (`GLM 5.3 Flash`), stamped on every row of the
+model and absent when it has none. Only `/anthropic/v1/models` reads it, as that list's
+`display_name`; without it the list shows the id.
 `supported_reasoning_efforts` is the reasoning efforts the model takes (`["none","low","high"]`),
 stamped on every row of the model and absent when it has none. `/v1/models` lists it, and `route`
 refuses a request naming another when this is the model asked for: 400

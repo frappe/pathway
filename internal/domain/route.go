@@ -44,6 +44,9 @@ type Route struct {
 	// unrestricted.
 	InputModalities  []string `json:"input_modalities,omitempty"`
 	OutputModalities []string `json:"output_modalities,omitempty"`
+	// DisplayName is the model's name for a person ("GLM 5.3 Flash"), stamped like the modalities.
+	// Only the model list reads it; blank shows the id.
+	DisplayName string `json:"display_name,omitempty"`
 	// SupportedReasoningEfforts is the reasoning efforts the model takes ("none", "low", …), stamped
 	// like the modalities. The model list shows it, and a request naming another is a 400 before the
 	// dial. Empty takes any.

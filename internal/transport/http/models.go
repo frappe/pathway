@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 	"time"
@@ -122,7 +123,7 @@ func writeAnthropicModelList(w http.ResponseWriter, models []catalog.Listed) {
 	data := make([]anthropicModelObject, 0, len(models))
 	for _, model := range models {
 		data = append(data, anthropicModelObject{
-			Type: "model", ID: model.ID, DisplayName: model.ID, CreatedAt: created,
+			Type: "model", ID: model.ID, DisplayName: cmp.Or(model.DisplayName, model.ID), CreatedAt: created,
 			SupportedReasoningEfforts: model.SupportedReasoningEfforts,
 		})
 	}

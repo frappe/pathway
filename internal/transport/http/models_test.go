@@ -197,6 +197,36 @@ func TestOwnedByIsTheProviderPrefix(t *testing.T) {
 	}
 }
 
+// The Anthropic list's display_name is the name the model's rows carry, and the id for one with none.
+func TestTheAnthropicModelListShowsTheDisplayNameItsRowsCarry(t *testing.T) {
+	f := newFixture(t, jsonEngine(`{}`))
+	f.store.Groups["acme"] = domain.GroupRecord{Models: domain.ModelSet("qwen3-4b,qwen3-named")}
+	named := f.store.Routes["qwen3-4b"][0]
+	named.DisplayName = "Qwen 3 Named"
+	f.store.Routes["qwen3-named"] = []domain.Route{named}
+
+	r := httptest.NewRequest(http.MethodGet, "/anthropic/v1/models", nil)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	var list struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list.Data) != 2 {
+		t.Fatalf("list = %d %s", w.Code, w.Body)
+	}
+	shown := map[string]string{}
+	for _, model := range list.Data {
+		shown[model.ID] = model.DisplayName
+	}
+	if shown["qwen3-named"] != "Qwen 3 Named" || shown["qwen3-4b"] != "qwen3-4b" {
+		t.Errorf("display names = %v, want the pushed name and, with none, the id", shown)
+	}
+}
+
 // Both lists show the efforts a model's rows carry, and leave the key off a model that has none.
 func TestModelListsShowSupportedReasoningEfforts(t *testing.T) {
 	f := newFixture(t, jsonEngine(`{}`))
