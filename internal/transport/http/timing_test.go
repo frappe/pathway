@@ -43,7 +43,9 @@ func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 	latency := group(t, line, "latency")
 	total, gateway, upstream := latency["total_ms"].(float64), latency["gateway_ms"].(float64), latency["upstream_ms"].(float64)
 	upload, uploaded := latency["upload_ms"].(float64)
-	if !uploaded || math.Abs(total-(upload+gateway+upstream)) > 0.002 || upstream < 20 || gateway <= 0 {
+	// Each share is cut to the microsecond, so the three can fall 0.002 short of the total; the
+	// rest of the allowance is float arithmetic, which reads that gap as a hair over 0.002.
+	if !uploaded || math.Abs(total-(upload+gateway+upstream)) > 0.0025 || upstream < 20 || gateway <= 0 {
 		t.Errorf("latency = %v, want total = upload + gateway + upstream with the upstream's 20ms", latency)
 	}
 	if ttfb, _ := latency["ttfb_ms"].(float64); ttfb < 20 || ttfb > total {
