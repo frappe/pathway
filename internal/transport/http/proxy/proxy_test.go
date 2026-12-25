@@ -732,15 +732,13 @@ func TestTheUpstreamRequestIDIsReadUnderEachVendorsName(t *testing.T) {
 }
 
 // What a vendor says of the hop in its headers is kept for the access line, as its type reads
-// them: its own timing, its own retries, and on a refusal its back-off and the headroom that ran
-// out. Headroom on an answer is not kept, it would say the same thing on every line. An engine
-// has none of this to say.
+// them: its own timing, its own retries, and on a refusal its back-off. An engine has none of this
+// to say.
 func TestAVendorsAccountOfTheHopIsKeptForTheAccessLine(t *testing.T) {
 	status := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for name, value := range map[string]string{
 			"Openai-Processing-Ms": "123", "X-Baseten-Model-Prediction-Attempts": "2", "Retry-After": "7",
-			"X-Ratelimit-Remaining-Requests": "0", "Anthropic-Ratelimit-Tokens-Remaining": "15000",
 		} {
 			w.Header().Set(name, value)
 		}
@@ -751,15 +749,15 @@ func TestAVendorsAccountOfTheHopIsKeptForTheAccessLine(t *testing.T) {
 	p := New(Options{}, quiet())
 
 	out := forwardAs(p, server.URL, vendor.For("baseten"))
-	if out.UpstreamMS != 123 || out.UpstreamAttempts != 2 || out.RetryAfter != "" || out.RemainingRequests != "" || out.RemainingTokens != "" {
+	if out.UpstreamMS != 123 || out.UpstreamAttempts != 2 || out.RetryAfter != "" {
 		t.Errorf("on an answer: %+v", out)
 	}
 	status = http.StatusTooManyRequests
 	out = forwardAs(p, server.URL, vendor.For("baseten"))
-	if out.UpstreamMS != 123 || out.RetryAfter != "7" || out.RemainingRequests != "0" || out.RemainingTokens != "15000" {
+	if out.UpstreamMS != 123 || out.RetryAfter != "7" {
 		t.Errorf("on a refusal: %+v", out)
 	}
-	if out := forward(p, server.URL, false); out.UpstreamMS != 0 || out.UpstreamAttempts != 0 || out.RetryAfter != "" || out.RemainingTokens != "" {
+	if out := forward(p, server.URL, false); out.UpstreamMS != 0 || out.UpstreamAttempts != 0 || out.RetryAfter != "" {
 		t.Errorf("an engine's headers kept as a vendor's: %+v", out)
 	}
 }

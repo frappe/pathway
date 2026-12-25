@@ -113,21 +113,25 @@ naming the key.
 
 `concurrent_sessions` is a limit row like the others, in the same two lists, with its window left
 blank since it counts none: `concurrent_sessions::5` or, for one model, `concurrent_sessions::2:morph/transcribe-live`.
-It caps the realtime sessions a holder has open at once, and resolves as every row does: the
-team's counts per model, the row naming the model standing in for the one naming none; a key's own
-counts every model together. A value of 0 is no cap.
+It caps what a holder has open at once: every request still being answered, a stream included, and
+every realtime session. It resolves as every row does: the team's counts per model, the row naming
+the model standing in for the one naming none; a key's own counts every model together. A value of
+0 is no cap.
 
-`modelaccess` checks it on a WebSocket upgrade, after the grant and before the rate limits, so a
-connect refused here counts as no request. Past the cap the handshake itself is answered 429
+`modelaccess` checks it on every request, after the grant and before the rate limits, so one
+refused here counts as no request. Past the cap the answer is 429
 `concurrent session limit reached: 5 open at once on morph/transcribe-live` (no `on …` for a
-key's own), with no `Retry-After`: nothing says when a session will close. The slot is given back
-when the session ends, however it ends, a refused upstream handshake included.
+key's own), with no `Retry-After`: nothing says when one will end. On a realtime connect that is
+the handshake's own answer, before any upgrade. The slot is given back when the request ends,
+however it ends: the answer sent, the client gone, a realtime session over or its handshake refused.
 
-Every session is counted, capped or not, so a cap pushed later holds against the sessions already
-open; it closes none of them. The connect rate is the `requests` rows' business: a connect is one
-request on the model.
+A request past the cap is refused even when it names fallbacks: the slot is the request's,
+whichever model serves it, and it is counted on the model asked for.
+
+Everything open is counted, capped or not, so a cap pushed later holds against what is already
+open; it closes none of it. How fast requests arrive is the `requests` rows' business.
 
 Scope: the count is this process's own (`Service.OpenSession`), not the store's, and the store's
-limit scripts are never handed these rows. A restart drops its sessions and their counts together,
-so nothing leaks; a geography running two gateways allows the cap on each. An idle session holds
-its slot until it closes or reaches `realtime_max_duration`.
+limit scripts are never handed these rows. A restart drops what is open and its counts together,
+so nothing leaks; a geography running two gateways allows the cap on each. An idle realtime
+session holds its slot until it closes or reaches `realtime_max_duration`.

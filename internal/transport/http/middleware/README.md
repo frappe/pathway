@@ -11,7 +11,7 @@ the order is `GatewayChain` in `middleware.go`.
 | `auth` | bearer → key → groups, once, into the request state |
 | `quota` | the geography pin → 403; the peer's address outside the team's `allowed_ips` → 403; the credit flag the control plane pushed, or the key's cap spent → 402 |
 | `body` | bounded read + JSON decode, or a streaming form parse; `model` and the session hint come out here. Not a JSON object, or no `model` in it (or in the form, or an upgrade's query) → 400; over `max_body_bytes` → 413; not all here within 60s → 408 |
-| `modelaccess` | `CanUse` → 403; on a realtime upgrade, the `concurrent_sessions` rows → 429; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the body's `fallbacks` first when it names any |
+| `modelaccess` | `CanUse` → 403; the `concurrent_sessions` rows, counting this request among what is open → 429; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the body's `fallbacks` first when it names any |
 | `payloadlog` | the prompt as the client sent it and the output as it received it, one line per request to `GROVE_PAYLOAD_LOG`. Runs only when that file is set **and** the key's `log_payloads` is on. See [The payload log](#the-payload-log) |
 | `route` | surface / sticky / region / capacity / least-in-flight, waiting up to `capacity_wait` for room; claims an in-flight slot, except on a vendor row |
 | `meter` | **deferred** release + usage record — runs on disconnect, panic and dead upstream alike |
@@ -212,9 +212,8 @@ What the vendor said of the hop in its own headers is on the line too, and nowhe
 proxy strips every upstream header a client has no use for before the response goes on.
 `upstream_attempts` is how many times Baseten ran the request on its side
 (`X-Baseten-Model-Prediction-Attempts`); more than 1 is where a slow response went. On a refusal,
-`retry_after` is how long the vendor asked for, and `remaining_requests` / `remaining_tokens`
-which limit ran out (`x-ratelimit-remaining-*`, `anthropic-ratelimit-*-remaining`). `0` or `-`
-from an engine, and from a vendor that sends none.
+`retry_after` is how long the vendor asked for. `0` or `-` from an engine, and from a vendor that
+sends none.
 
 `failure_class` is what went wrong, one name per cause whichever vendor said it
 (`domain.FailureClass`), `-` when nothing did. Read from the vendor's error body when `retry` read
@@ -278,7 +277,7 @@ own in the same log, `msg="attempt"`, under the same `rid`:
 |---|---|
 | `attempt` | which dial failed, from 1; `0` for a model `route` could not place, so nothing was dialled |
 | `model` | the model this attempt was on |
-| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `remaining_requests`, `remaining_tokens`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
+| `upstream`, `deployment`, `engine`, `served_model`, `upstream_rid`, `upstream_status`, `upstream_attempts`, `retry_after`, `reason`, `cut`, `failure_class` | as on the access line, for this attempt; `reason` is the pick's refusal when nothing was dialled, `upstream unavailable` or `upstream timed out` when the dial gave no status |
 | `upstream_key` | id of the vendor credential dialled; `-` on an engine |
 | `latency`, `gateway`, `hop` | as on the access line, for this attempt, from when it began; `ttfb_ms` and `respond` absent, the client never received this answer, and `upload_ms` 0, the body having arrived before it |
 | `moved`, `to` | what the request moved to: `key` and the next credential's id, or `model` and the fallback |

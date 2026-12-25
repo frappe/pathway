@@ -30,9 +30,11 @@ type Service struct {
 	// Now is the clock the limit windows are read off. A field so a test can move it.
 	Now func() time.Time
 
-	// sessions is the realtime sessions open through this gateway, by Holder.Counter.
+	// sessions is what is open through this gateway, requests being answered and realtime
+	// sessions alike, by Holder.Counter.
 	// ponytail: counted in this process, so a geography running two gateways allows the cap on
 	// each. Count in the store, under a lease a dead gateway cannot hold, once one runs two.
+	// ponytail: one lock for every request; shard it by holder if it shows in a profile.
 	sessionsMu sync.Mutex
 	sessions   map[string]int64
 }
@@ -41,10 +43,10 @@ func New(keys repository.Keys, groups repository.Groups, limits repository.Limit
 	return &Service{keys: keys, groups: groups, limits: limits, Now: time.Now, sessions: map[string]int64{}}
 }
 
-// OpenSession counts a realtime session the key opens on model, and hands back what counts it
-// closed. It is counted where requests are: under the team on that model, and under the key. One
-// already holding its concurrent_sessions open is refused with a 429: nothing says when a session
-// will close, so it names no Retry-After.
+// OpenSession counts a request or realtime session the key opens on model, and hands back what
+// counts it closed. It is counted where requests are: under the team on that model, and under the
+// key. One already holding its concurrent_sessions open is refused with a 429: nothing says when
+// one will end, so it names no Retry-After.
 func (s *Service) OpenSession(id Identity, model string) (closed func(), err error) {
 	holders := domain.SessionHolders(id.Key, model)
 	s.sessionsMu.Lock()

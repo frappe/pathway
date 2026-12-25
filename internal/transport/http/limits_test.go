@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -470,5 +471,41 @@ func TestAKeysTokenLimitAtTwiceItsCeilingSpendsItsNextWindow(t *testing.T) {
 	clock = clock.Add(time.Minute)
 	if resp := f.post("/openai/v1/chat/completions", limitedBody); resp.Code != http.StatusOK {
 		t.Fatalf("two minutes on = %d, want a clean window: %s", resp.Code, resp.Body)
+	}
+}
+
+// The cap on sessions open at once counts whatever is open: a request still being answered holds
+// its slot as a realtime session does. One past it is refused and counts as no request.
+func TestARequestPastTheConcurrentSessionCapIsRefusedUntilOneEnds(t *testing.T) {
+	arrived, release := make(chan struct{}, 1), make(chan struct{})
+	f := newFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		arrived <- struct{}{}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	f.store.Teams["test-team"] = domain.TeamRecord{Limits: []domain.Limit{
+		{Metric: domain.LimitSessions, Value: 1, Model: "qwen3-4b"},
+		{Metric: domain.LimitRequests, Window: "1d", Value: 2},
+	}}
+	body := `{"model":"qwen3-4b","messages":[{"role":"user","content":"hi"}]}`
+
+	first := make(chan int, 1)
+	go func() { first <- f.post("/openai/v1/chat/completions", body).Code }()
+	<-arrived
+	for range 3 {
+		w := f.post("/openai/v1/chat/completions", body)
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "concurrent session limit reached: 1 open at once on qwen3-4b") {
+			t.Fatalf("a request past the cap: status = %d, body = %s", w.Code, w.Body)
+		}
+	}
+
+	close(release)
+	if status := <-first; status != http.StatusOK {
+		t.Fatalf("the request in flight ended %d, want 200", status)
+	}
+	// The refusals counted no request: the second of the day's two is still there, and the slot free.
+	if w := f.post("/openai/v1/chat/completions", body); w.Code != http.StatusOK {
+		t.Fatalf("after the first ended: status = %d, body = %s", w.Code, w.Body)
 	}
 }

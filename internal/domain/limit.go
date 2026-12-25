@@ -16,9 +16,10 @@ import (
 const (
 	LimitRequests = "requests"
 	LimitTokens   = "total_tokens"
-	// LimitSessions caps the realtime sessions a holder has open at once. It counts on no window,
-	// so its rows leave theirs blank ("concurrent_sessions::<value>[:model]") and the store never
-	// sees them: admission counts them (SessionHolders).
+	// LimitSessions caps what a holder has open at once: requests still being answered and
+	// realtime sessions alike. It counts on no window, so its rows leave theirs blank
+	// ("concurrent_sessions::<value>[:model]") and the store never sees them: admission counts
+	// them (SessionHolders).
 	LimitSessions = "concurrent_sessions"
 )
 
@@ -174,9 +175,10 @@ func windowed(on []Limit) []Limit {
 	return kept
 }
 
-// SessionHolders is who a realtime session key opens on model is counted against, each with its
-// cap on sessions open at once if it has one: the team on that model, and the key on every model
-// together. Both always, capped or not, so a cap pushed later holds against what is already open.
+// SessionHolders is who a request or realtime session key opens on model is counted against while
+// it is open, each with its cap on sessions open at once if it has one: the team on that model,
+// and the key on every model together. Both always, capped or not, so a cap pushed later holds
+// against what is already open.
 func SessionHolders(key KeyRecord, model string) []Holder {
 	return []Holder{
 		{Kind: HolderTeam, ID: key.Team, Model: model, Limits: LimitsOn(LimitsFor(key.Limits, model), LimitSessions)},
