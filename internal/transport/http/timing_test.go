@@ -242,9 +242,10 @@ func TestTheAccessLineSaysWhatWasAskedAndCounted(t *testing.T) {
 	}
 }
 
-// The line's leading keys are read by position outside this repo: the fleet's fail2ban filter walks
-// time, level, msg, version, remote, method, path, status to find a peer refused on the admin plane.
-// A key added or moved before status blinds it, so that filter changes in the same release.
+// The line's leading keys are read by position outside this repo: the fleet's fail2ban filters walk
+// time, level, msg, version, remote, method, path, status to find a peer refused on the admin plane,
+// and on through bytes, user_agent, attempts, key to find one refused with no key. A key added or
+// moved before key blinds them, so the filters change in the same release.
 func TestTheAccessLineLeadsWithTheKeysTheBanFilterReads(t *testing.T) {
 	f := newFixture(t, jsonEngine(`{}`))
 	path := filepath.Join(t.TempDir(), "access.log")
@@ -268,8 +269,9 @@ func TestTheAccessLineLeadsWithTheKeysTheBanFilterReads(t *testing.T) {
 		t.Fatalf("read the access log: %v", err)
 	}
 	leads := regexp.MustCompile(`^\{"time":"[^"]+","level":"info","msg":"access","version":"v0\.0\.0",` +
-		`"remote":"192\.0\.2\.1","method":"GET","path":"/grove-admin/state-hash","status":403,`)
+		`"remote":"192\.0\.2\.1","method":"GET","path":"/grove-admin/state-hash","status":403,` +
+		`"bytes":\d+,"user_agent":"-","attempts":0,"key":"-",`)
 	if !leads.Match(line) {
-		t.Errorf("access line = %s, want time, level, msg, version, remote, method, path, status first", line)
+		t.Errorf("access line = %s, want time, level, msg, version, remote, method, path, status, bytes, user_agent, attempts, key first", line)
 	}
 }
