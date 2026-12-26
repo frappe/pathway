@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"github.com/frappe/pathway/internal/service/metering"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
 	"github.com/frappe/pathway/internal/repository"
+	"github.com/frappe/pathway/internal/transport/http/middleware"
 	"github.com/frappe/pathway/internal/transport/respond"
 )
 
@@ -446,12 +448,14 @@ func (s *Server) deleteRecords(w http.ResponseWriter, r *http.Request, remove fu
 }
 
 // adminAuth gates every control-plane endpoint on the shared token, compared in constant time. The
-// process refuses to start without one, so a blank token here cannot mean "admin off".
-func adminAuth(token string, next http.HandlerFunc) http.HandlerFunc {
+// process refuses to start without one, so a blank token here cannot mean "admin off". A caller
+// outside allowed is refused before its token is read, with the same answer.
+func adminAuth(token string, allowed []netip.Prefix, next http.HandlerFunc) http.HandlerFunc {
 	want := []byte(token)
 	return func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("X-Grove-Admin-Token"))
-		if len(want) == 0 || subtle.ConstantTimeCompare(got, want) != 1 {
+		if !domain.AddressAllowed(allowed, middleware.ClientIP(r)) ||
+			len(want) == 0 || subtle.ConstantTimeCompare(got, want) != 1 {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

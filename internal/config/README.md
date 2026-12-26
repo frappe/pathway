@@ -7,6 +7,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
 | | |
 |---|---|
 | `GROVE_ADMIN_TOKEN` | **required**; the process refuses to start without it |
+| `GROVE_ADMIN_ALLOWED_IPS` | comma list of CIDR ranges `/grove-admin` answers to, matched against the connection's own address; anyone else gets the wrong token's 403. Blank is anywhere; a range that does not read refuses the start |
 | `GROVE_GATEWAY_ID` / `GROVE_INGRESS_ID` | which plane; both set is a refusal |
 | `GROVE_INGRESS_TOKEN` | required on an ingress; blank there refuses every gateway |
 | `GROVE_GATEWAY_REGION` | this gateway's region, which `PickRoute` prefers |

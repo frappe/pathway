@@ -38,6 +38,8 @@ per-section `PUT`/`DELETE` endpoints remain for one release after the control pl
 
 Every admin endpoint is gated on `X-Grove-Admin-Token`, compared in constant time, and mounted on
 `GROVE_SELF_HOST` only — a push has to reach **one** gateway, and the public name means all of them.
+With `GROVE_ADMIN_ALLOWED_IPS` set, a caller whose connection comes from outside those ranges gets
+the same 403 before its token is read.
 
 `GET /grove-admin/in-flight` is read-only: `{"maintenance": bool, "in_flight": n}`, where
 `in_flight` counts data requests past the `drain` stage, realtime sessions until they close.

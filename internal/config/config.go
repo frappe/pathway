@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/frappe/pathway/internal/domain"
 )
 
 // DefaultPath is where the tunables live. Beside agent.env, which holds the other half.
@@ -28,6 +31,9 @@ type Config struct {
 	IngressID    string // set → infra plane; both set is a refusal
 	Region       string
 	Geography    string // blank refuses every user pinned to a geography
+
+	// AdminAllowedIPs is where /grove-admin may be called from; none is anywhere.
+	AdminAllowedIPs []netip.Prefix
 
 	// The data path. Blank ListenHTTPS keeps the new listeners down entirely, which is what lets
 	// this binary ship to a box still fronted by OpenResty.
@@ -89,6 +95,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.AdminToken = token
+	// A range that does not read stops the start: dropped, it could leave the list empty, open.
+	cfg.AdminAllowedIPs, err = domain.ParseAllowedIPs(os.Getenv("GROVE_ADMIN_ALLOWED_IPS"))
+	if err != nil {
+		return Config{}, fmt.Errorf("GROVE_ADMIN_ALLOWED_IPS: %w", err)
+	}
 
 	ingressID, err := ResolveMode(os.Getenv("GROVE_GATEWAY_ID"), os.Getenv("GROVE_INGRESS_ID"))
 	if err != nil {
