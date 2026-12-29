@@ -84,6 +84,9 @@ func (c *Client) Store() repository.Store {
 
 		ProviderKeys: providerKeys{c.rdb},
 		Ping:         c.Ping,
-		Migrate:      func(ctx context.Context) ([]string, error) { return patches.Run(ctx, c.rdb) },
+		Patches:      patches.Names(),
+		Migrate: func(ctx context.Context, patch string) (string, error) {
+			return patches.Run(ctx, c.rdb, patch)
+		},
 	}
 }

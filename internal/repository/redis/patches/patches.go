@@ -4,25 +4,39 @@ package patches
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/redis/go-redis/v9"
 )
 
-// all is every patch this binary ships, in the order they run. Each is safe to run again, owns its
-// Lua whole, and answers a line saying what it did.
-var all = []func(ctx context.Context, rdb *redis.Client) (string, error){
-	carrySpend,
+// all is every patch this binary ships, in the order they are meant to run. Each is safe to run
+// again, owns its Lua whole, and answers a line saying what it did.
+var all = []patch{
+	{"carry_spend", carrySpend},
 }
 
-// Run runs every patch and stops at the first that fails. → a line for each that ran.
-func Run(ctx context.Context, rdb *redis.Client) ([]string, error) {
-	done := make([]string, 0, len(all))
-	for _, patch := range all {
-		line, err := patch(ctx, rdb)
-		if err != nil {
-			return done, err
-		}
-		done = append(done, line)
+type patch struct {
+	name string
+	run  func(ctx context.Context, rdb *redis.Client) (string, error)
+}
+
+// Names is what the control plane is told this binary ships. It decides which of them a store
+// still needs, and asks for each by name.
+func Names() []string {
+	names := make([]string, len(all))
+	for i, patch := range all {
+		names[i] = patch.name
 	}
-	return done, nil
+	return names
+}
+
+// Run runs the patch of that name. Nothing is undone when it fails: Redis rolls nothing back, and
+// a patch half run is one to run again. → the line saying what it did.
+func Run(ctx context.Context, rdb *redis.Client, name string) (string, error) {
+	index := slices.IndexFunc(all, func(patch patch) bool { return patch.name == name })
+	if index < 0 {
+		return "", fmt.Errorf("no patch named %q", name)
+	}
+	return all[index].run(ctx, rdb)
 }

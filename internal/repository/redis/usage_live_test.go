@@ -4,7 +4,6 @@ package redis
 
 import (
 	"context"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -427,9 +426,9 @@ func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
 	}
 
 	for range 2 {
-		want := []string{"spend carried under the key prefix for 1 keys"}
-		if done, err := client.Store().Migrate(ctx); err != nil || !slices.Equal(done, want) {
-			t.Fatalf("Migrate = %q, %v; want %q", done, err, want)
+		want := "spend carried under the key prefix for 1 keys"
+		if did, err := client.Store().Migrate(ctx, "carry_spend"); err != nil || did != want {
+			t.Fatalf("Migrate = %q, %v; want %q", did, err, want)
 		}
 	}
 	if h := client.rdb.HGetAll(ctx, "spend:abc").Val(); h["spent:total"] != "950" || h["spent:2000-01"] != "70" {

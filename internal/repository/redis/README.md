@@ -274,17 +274,28 @@ serves no dialect: a data path there is a 404 naming the base it belongs under.
 ## Patches
 
 A release that changes what the store already holds ships a patch in `patches/`: one file, and one
-line in `all` (`patches/patches.go`), which is also the order they run in. `Store.Migrate` runs the
-list, and `POST /grove-admin/migrate` is its only caller.
+line in `all` (`patches/patches.go`), which is also the order they are meant to run in.
+`Store.Patches` names them and `Store.Migrate` runs the one named; `GET /grove-admin/patches` and
+`POST /grove-admin/migrate` are their only callers.
 
-- Safe to run again. Every gateway on a shared store runs the list when the control plane asks it
-  to, and a build not yet replaced may have written the old shape in between.
+Nothing here records what ran. The control plane does, per store: it asks a box what it ships, asks
+for each patch its record does not hold as done, and keeps every run, running, done or failed. It
+also puts every gateway on the store in maintenance first, which is why a patch runs once per store
+and not once per box.
+
+- Safe to run again. A run that was cut short, or one the control plane lost the answer to, is
+  asked for again.
+- It adds the new shape or deletes the old one, never both. The release that moves data adds; a
+  later one deletes, once no binary reads the old shape. Either half is then safe to stop midway.
 - It owns its Lua whole and borrows nothing from the scripts the store runs live, so a later change
   to those cannot change what a patch does.
 - It answers one line saying what it did. The control plane keeps that line, so word it for a person.
-- Delete the file and its line once every box runs a release past the one it was written for.
+- Its name is what the control plane's record is kept under: never rename one that has shipped.
+- Delete the file and its line once every store's record holds it as done.
 
-Nothing here records what ran: the control plane does.
+A patch that fails is logged and answered as a 500 naming it. Nothing is undone: Redis rolls
+nothing back, a script that errors keeps what it had written, and the rules above make a half-run
+store one the binary reads correctly and the next run finishes.
 
 ## Add a storage backend
 

@@ -6,6 +6,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"sort"
 	"strconv"
@@ -85,8 +86,11 @@ func (s *Store) Repositories() repository.Store {
 		Sessions: sessions{s}, InFlight: inFlight{s}, Health: health{s},
 		Usage: usage{s}, Limits: limits{s}, State: state{s}, ProviderKeys: providerKeys{s},
 		Ping: func(context.Context) error { return s.failed("ping") },
-		// Nothing here was ever written in an older shape.
-		Migrate: func(context.Context) ([]string, error) { return []string{}, s.failed("migrate") },
+		// Nothing here was ever written in an older shape, so it ships no patch.
+		Patches: []string{},
+		Migrate: func(_ context.Context, patch string) (string, error) {
+			return "", fmt.Errorf("no patch named %q", patch)
+		},
 	}
 }
 

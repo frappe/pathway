@@ -9,6 +9,7 @@ import (
 	"github.com/frappe/pathway/internal/service/metering"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -415,20 +416,38 @@ func (s *Server) handleAdminSpendAdjust(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// POST /grove-admin/migrate — run this binary's one-off changes to what the store already holds,
-// each safe to run again, and answer a line for each. Refused unless this box is in maintenance
-// with nothing running: the build it replaced may still be writing the old shape.
+// GET /grove-admin/patches — the one-off changes this binary makes to what the store already
+// holds, in the order to run them, and the release it was built from. Just after a deploy the
+// binary it replaced can still hold the port, so the control plane asks until the version is the
+// one it installed.
+func (s *Server) handleAdminPatches(w http.ResponseWriter, _ *http.Request) {
+	respond.JSON(w, map[string]any{"version": s.version, "patches": s.provisioning.Patches()})
+}
+
+// POST /grove-admin/migrate {"patch": name} — run one of them, safe to run again, and answer what
+// it did. Which a store still needs is the control plane's to know. Refused unless this box is in
+// maintenance with nothing running; a patch that fails is a 500 naming it, and nothing is undone.
 func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Patch string `json:"patch"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if !slices.Contains(s.provisioning.Patches(), body.Patch) {
+		respond.Error(w, http.StatusBadRequest, fmt.Sprintf("this binary ships no patch named %q", body.Patch))
+		return
+	}
 	if running := s.inFlight.Load(); !s.inMaintenance() || running != 0 {
-		respond.Error(w, http.StatusConflict, "migrations run only in maintenance with no request in flight")
+		respond.Error(w, http.StatusConflict, "patches run only in maintenance with no request in flight")
 		return
 	}
-	done, err := s.provisioning.Migrate(r.Context())
+	did, err := s.provisioning.Migrate(r.Context(), body.Patch)
 	if err != nil {
-		respond.Error(w, http.StatusInternalServerError, "key store error")
+		respond.Error(w, http.StatusInternalServerError, fmt.Sprintf("patch %s failed: %v", body.Patch, err))
 		return
 	}
-	respond.JSON(w, map[string]any{"migrations": done})
+	respond.JSON(w, map[string]any{"patch": body.Patch, "did": did})
 }
 
 func (s *Server) deleteRecords(w http.ResponseWriter, r *http.Request, remove func(context.Context, []string) (int, error)) {

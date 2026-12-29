@@ -206,9 +206,11 @@ type Store struct {
 	// Ping reports whether the store answers: the health check asks it, and the spool replays only
 	// while it does.
 	Ping func(ctx context.Context) error
-	// Migrate runs the one-off changes this binary makes to what the store already holds, each safe
-	// to run again. → a line for what each did.
-	Migrate func(ctx context.Context) ([]string, error)
+	// Patches names the one-off changes this binary makes to what the store already holds, in the
+	// order they are meant to run. Migrate runs the one named, safe to run again. → a line saying
+	// what it did.
+	Patches []string
+	Migrate func(ctx context.Context, patch string) (string, error)
 }
 
 // The upsert shapes the control plane pushes. Deliberately flat strings, matching the wire: the

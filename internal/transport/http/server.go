@@ -57,6 +57,8 @@ type Server struct {
 	contact   atomic.Int64
 	isIngress bool
 	retention func() time.Duration
+	// version is the release this binary was built from.
+	version string
 }
 
 // usageRetention is the configured window, or three days on a server built without one (tests).
@@ -87,6 +89,8 @@ type Services struct {
 	Maintenance  func() bool
 	// UsageRetention is how long an acknowledged drain is kept, read per ack.
 	UsageRetention func() time.Duration
+	// Version is the release this binary was built from, answered beside its patches.
+	Version string
 }
 
 func New(cfg config.Config, svc Services, log *slog.Logger) *Server {
@@ -94,6 +98,7 @@ func New(cfg config.Config, svc Services, log *slog.Logger) *Server {
 		admission: svc.Admission, routing: svc.Routing, metering: svc.Metering,
 		catalog: svc.Catalog, provisioning: svc.Provisioning, providerKeys: svc.ProviderKeys, proxy: svc.Proxy,
 		log: log, drain: svc.Drain, maintenance: svc.Maintenance, retention: svc.UsageRetention,
+		version: svc.Version,
 		deps: middleware.Deps{
 			Admission: svc.Admission, Routing: svc.Routing, Metering: svc.Metering,
 			Transform: svc.Transform, ProviderKeys: svc.ProviderKeys, Drain: svc.Drain, Maintenance: svc.Maintenance,
@@ -246,6 +251,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("/grove-admin/usage", s.admin(s.handleAdminUsage))
 	mux.HandleFunc("POST /grove-admin/usage/ack", s.admin(s.handleAdminUsageAck))
 	mux.HandleFunc("POST /grove-admin/spend-adjust", s.admin(s.handleAdminSpendAdjust))
+	mux.HandleFunc("GET /grove-admin/patches", s.admin(s.handleAdminPatches))
 	mux.HandleFunc("POST /grove-admin/migrate", s.admin(s.handleAdminMigrate))
 	mux.HandleFunc("/grove-admin/spent", s.admin(s.handleAdminSpent))
 	mux.HandleFunc("/grove-admin/provider-keys", s.admin(s.handleAdminProviderKeys))
