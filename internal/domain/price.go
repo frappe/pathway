@@ -36,6 +36,14 @@ func (t CounterTable) row(name string) (Counter, bool) {
 	return Counter{}, false
 }
 
+// Divisor is how many of counter one rate buys: 1 for a counter the table does not hold.
+func (t CounterTable) Divisor(counter string) int64 {
+	if row, known := t.row(counter); known && row.Divisor > 0 {
+		return row.Divisor
+	}
+	return 1
+}
+
 // Variant is the derived counter root is counted under for a request of this prompt size: the
 // one with the highest threshold strictly below the prompt, or "" when none applies.
 func (t CounterTable) Variant(root string, prompt int64) string {

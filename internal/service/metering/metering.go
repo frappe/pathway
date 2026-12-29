@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -43,6 +44,10 @@ type Report struct {
 	// Cut names who ended a response that did not finish; blank on one that did.
 	Cut      string
 	Duration time.Duration
+	// Part numbers, from 1, a stretch of a realtime session billed while it is still open: its
+	// seconds alone, accrued under an id of its own. 0 is the record that ends a request and
+	// counts it.
+	Part int
 }
 
 type Service struct {
@@ -96,8 +101,12 @@ func (s *Service) Record(ctx context.Context, rep Report) {
 		}
 	}
 	cost := PricedFields(fields, rep.Pricing)
+	id := rep.RequestID
+	if rep.Part > 0 {
+		id += ":" + strconv.Itoa(rep.Part)
+	}
 	accrual := repository.Accrual{
-		ID: rep.RequestID, Prefix: rep.Prefix, Fields: fields, Cost: cost, Key: rep.MeterID, Budget: rep.Budget,
+		ID: id, Prefix: rep.Prefix, Fields: fields, Cost: cost, Key: rep.MeterID, Budget: rep.Budget,
 	}
 	if err := s.usage.Accrue(ctx, accrual); err != nil {
 		s.log.Error("usage not recorded; spooled", "rid", rep.RequestID, "prefix", rep.Prefix, "model", rep.Model, "err", err)
@@ -125,7 +134,9 @@ func UsageFields(rep Report) (fields map[string]int64, trusted bool) {
 		}
 	}
 
-	bump("request_count", 1)
+	if rep.Part == 0 {
+		bump("request_count", 1)
+	}
 	// A first line with nothing to read (OpenAI's "usage":null chunks) is ignored.
 	u, ok := domain.ParseSplitUsage([]byte(rep.UsageStart), []byte(rep.Usage))
 	if !ok {

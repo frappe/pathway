@@ -85,12 +85,16 @@ among the models that give `transcription`: the path is claimed by that output l
 `/v1/audio/transcriptions`, so a model that declares its outputs without it is our 404. Two
 consequences:
 
-- **Usage lands at disconnect, not at connect.** `meter` is deferred, and for a hijacked connection
-  the handler does not return until the session ends, so an open session is unbilled for as long as
-  it stays open — at close it records one `request_count` and its connected wall-clock duration as
-  `audio_seconds` (rounded up, priced when the pushed `pricing.counters` table includes
-  `audio_seconds`). There are no token counts: once the connection is hijacked the usage tee never
-  sees a frame.
+- **A session is billed as it runs.** `meter` is deferred, and for a hijacked connection the handler
+  does not return until the session ends, so every minute an open session accrues the seconds it
+  has run since the last time, as a part under its own id (`<request id>:<n>`): a gateway that dies
+  under a session has charged all but its last minute. A part is whole units of the `audio_seconds`
+  rate only — whole minutes at a per-minute rate — so its price is exact: the control plane allows
+  for truncation once per request, and a part carries no `request_count`. At close the session
+  records one `request_count` and what the parts left of its connected wall-clock duration
+  (rounded up), so the parts add up to what one record at the end would have held. `audio_seconds`
+  is priced when the pushed `pricing.counters` table includes it. There are no token counts: once
+  the connection is hijacked the usage tee never sees a frame.
 - **The in-flight slot is held for the whole session.** The capacity gate was written for requests
   measured in seconds, so a long realtime session makes its engine look busier than it is.
   `realtime_max_duration` defaults to `4h` (`0` disables it) to cap session length and force slot

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -465,17 +466,56 @@ func newMeter(deps Deps) (Middleware, error) {
 			if upgraded && deps.RealtimeWG != nil {
 				deps.RealtimeWG.Add(1)
 			}
+			// The request's own context is cancelled the moment the client hangs up, which is
+			// exactly when this matters most. context.WithoutCancel keeps the store call alive.
+			ctx := withoutCancel(r.Context())
+			// A realtime session is billed as it runs: a gateway that dies under one has charged
+			// all but its last tick. billed is the seconds charged so far.
+			var billed struct {
+				sync.Mutex
+				seconds int64
+				parts   int
+				closed  bool
+			}
+			if upgraded && strings.TrimRight(r.URL.Path, "/") == "/v1/realtime" {
+				state.Tick = func() {
+					billed.Lock()
+					defer billed.Unlock()
+					pricing := state.Decision.Route.Pricing
+					// Whole units of the rate only, so a part's price is exact: the control plane
+					// allows for truncation once per request, and a part is not one.
+					seconds := int64(time.Since(state.Outcome.UpgradedAt)/time.Second) - billed.seconds
+					seconds -= seconds % pricing.Table().Divisor("audio_seconds")
+					if billed.closed || seconds <= 0 {
+						return
+					}
+					billed.parts++
+					billed.seconds += seconds
+					deps.Metering.Record(ctx, metering.Report{
+						RequestID:      state.RequestID,
+						Part:           billed.parts,
+						Prefix:         state.Identity.Prefix(),
+						MeterID:        state.Identity.MeterID,
+						Model:          state.ServingModel(),
+						Pricing:        pricing,
+						Budget:         state.Identity.Key.Budget,
+						UpstreamStatus: statusText(http.StatusSwitchingProtocols),
+						Duration:       time.Duration(seconds) * time.Second,
+					})
+				}
+			}
 			defer func() {
 				if upgraded && deps.RealtimeWG != nil {
 					defer deps.RealtimeWG.Done()
 				}
-				// The request's own context is cancelled the moment the client hangs up, which is
-				// exactly when this matters most. context.WithoutCancel keeps the store call alive.
-				ctx := withoutCancel(r.Context())
 				deps.Routing.Release(ctx, state.Decision.Route, state.Decision.RequestID)
+				// What the parts left of the session; all of it when none was billed.
 				var dur time.Duration
-				if !state.Outcome.UpgradedAt.IsZero() && strings.TrimRight(r.URL.Path, "/") == "/v1/realtime" {
-					dur = time.Since(state.Outcome.UpgradedAt)
+				if !state.Outcome.UpgradedAt.IsZero() && state.Tick != nil {
+					billed.Lock()
+					billed.closed = true
+					dur = time.Since(state.Outcome.UpgradedAt) - time.Duration(billed.seconds)*time.Second
+					billed.Unlock()
 				}
 				deps.Metering.Record(ctx, metering.Report{
 					RequestID:      state.RequestID,
