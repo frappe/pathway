@@ -129,9 +129,19 @@ func (s *Service) AdjustSpent(ctx context.Context, meterID, id string, delta int
 	return s.store.Keys.AdjustSpent(ctx, meterID, id, delta)
 }
 
-// CarrySpend brings the spend a build from before spend:<key prefix> counted under each key's prefix.
-func (s *Service) CarrySpend(ctx context.Context) (int, error) {
-	return s.store.Keys.CarrySpend(ctx)
+// Patches names this binary's one-off changes to what the store already holds, in the order they
+// are meant to run.
+func (s *Service) Patches() []string {
+	return s.store.Patches
+}
+
+// Migrate runs the one named. → the line saying what it did.
+func (s *Service) Migrate(ctx context.Context, patch string) (string, error) {
+	did, err := s.store.Migrate(ctx, patch)
+	if err != nil {
+		s.log.Error("patch failed", "patch", patch, "err", err)
+	}
+	return did, err
 }
 
 // Spent answers each key's spend this month on this store in nano-USD, by the id it was pushed

@@ -125,6 +125,7 @@ func run() error {
 		MaxBodyBytes:   func() int64 { return live.Get().MaxBodyBytes },
 		Maintenance:    func() bool { return live.Get().Maintenance },
 		UsageRetention: func() time.Duration { return live.Get().UsageRetention },
+		Version:        version,
 	}, log.Process)
 	rebuilt.server = server
 	rebuilt.applyScalars(live.Get())

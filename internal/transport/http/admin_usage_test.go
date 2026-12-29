@@ -1,9 +1,12 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,21 +130,46 @@ func TestSpendAdjust(t *testing.T) {
 	}
 }
 
-// The binary's one-off migrations run only on a box in maintenance with nothing in flight: until
-// then the build it replaced may still be writing the old shape.
-func TestMigrationsRunOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
-	store := memory.New()
-	store.Keys["aa"] = domain.KeyRecord{Status: "active"}
-	maintenance := false
+// patchServer is a gateway whose store ships two patches, the second of which fails.
+func patchServer(maintenance *bool) *Server {
 	logs := observability.Discard()
-	repos := store.Repositories()
-	server := New(config.Config{AdminToken: "admin-token"}, Services{
+	repos := memory.New().Repositories()
+	repos.Patches = []string{"first", "second"}
+	repos.Migrate = func(_ context.Context, patch string) (string, error) {
+		if patch == "second" {
+			return "", errors.New("store gone")
+		}
+		return patch + " ran", nil
+	}
+	return New(config.Config{AdminToken: "admin-token"}, Services{
 		Provisioning: provisioning.New(repos, logs.Process),
 		ProviderKeys: repos.ProviderKeys,
-		Maintenance:  func() bool { return maintenance },
+		Maintenance:  func() bool { return *maintenance },
+		Version:      "v0.0.9",
 	}, logs.Process)
+}
+
+// The control plane reads which patches this binary ships, in order, and which release answered.
+func TestTheBoxListsItsPatchesAndItsVersion(t *testing.T) {
+	maintenance := false
+	w := adminCall(t, patchServer(&maintenance).AdminHandler(), http.MethodGet, "/grove-admin/patches", "")
+	var answer struct {
+		Version string   `json:"version"`
+		Patches []string `json:"patches"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &answer) != nil ||
+		answer.Version != "v0.0.9" || !slices.Equal(answer.Patches, []string{"first", "second"}) {
+		t.Fatalf("patches = %d %s, want 200 with v0.0.9 and both in order", w.Code, w.Body.String())
+	}
+}
+
+// A patch runs only on a box in maintenance with nothing in flight: until then the build it
+// replaced may still be writing the old shape. The one named runs, and what it did comes back.
+func TestAPatchRunsOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
+	maintenance := false
+	server := patchServer(&maintenance)
 	migrate := func() (int, string) {
-		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", "")
+		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", `{"patch":"first"}`)
 		return w.Code, w.Body.String()
 	}
 	if code, body := migrate(); code != http.StatusConflict {
@@ -154,10 +182,32 @@ func TestMigrationsRunOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
 	}
 	server.inFlight.Store(0)
 	var answer struct {
-		Migrations []string `json:"migrations"`
+		Patch string `json:"patch"`
+		Did   string `json:"did"`
 	}
-	want := []string{"spend carried under the key prefix for 1 keys"}
-	if code, body := migrate(); code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || !slices.Equal(answer.Migrations, want) {
-		t.Fatalf("drained in maintenance = %d %s, want 200 with %q", code, body, want)
+	if code, body := migrate(); code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil ||
+		answer.Patch != "first" || answer.Did != "first ran" {
+		t.Fatalf("drained in maintenance = %d %s, want 200 saying what first did", code, body)
+	}
+}
+
+// A patch that fails is a 500 that names it, and one this binary does not ship is a 400: the
+// control plane records either against the store.
+func TestAFailedOrUnknownPatchIsRefusedByName(t *testing.T) {
+	maintenance := true
+	server := patchServer(&maintenance)
+	for _, c := range []struct {
+		body, says string
+		code       int
+	}{
+		{`{"patch":"second"}`, "patch second failed: store gone", http.StatusInternalServerError},
+		{`{"patch":"third"}`, `no patch named \"third\"`, http.StatusBadRequest},
+		{`{}`, `no patch named \"\"`, http.StatusBadRequest},
+		{`{"patch":"first","all":true}`, "unknown field", http.StatusBadRequest},
+	} {
+		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", c.body)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.says) {
+			t.Errorf("%s = %d %s, want %d saying %q", c.body, w.Code, w.Body.String(), c.code, c.says)
+		}
 	}
 }

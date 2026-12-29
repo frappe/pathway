@@ -28,9 +28,6 @@ type Keys interface {
 	// Spent answers each id's spend this month in nano-USD, ids the store does not hold left out:
 	// the control plane's figure for a cap check, off the counter the cap is gated on.
 	Spent(ctx context.Context, ids []string) (map[string]int64, error)
-	// CarrySpend brings what a build from before spend:<key prefix> counted on each key's own
-	// record under its prefix, never lowering a counter. → how many key records it read.
-	CarrySpend(ctx context.Context) (int, error)
 }
 
 // Holder is a credential and what stands behind it, as the store read them.
@@ -209,6 +206,11 @@ type Store struct {
 	// Ping reports whether the store answers: the health check asks it, and the spool replays only
 	// while it does.
 	Ping func(ctx context.Context) error
+	// Patches names the one-off changes this binary makes to what the store already holds, in the
+	// order they are meant to run. Migrate runs the one named, safe to run again. → a line saying
+	// what it did.
+	Patches []string
+	Migrate func(ctx context.Context, patch string) (string, error)
 }
 
 // The upsert shapes the control plane pushes. Deliberately flat strings, matching the wire: the

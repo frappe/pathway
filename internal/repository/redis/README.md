@@ -78,10 +78,10 @@ record outlives its key (about 100 bytes a revoked key). The key's own record ho
 `spent:` fields, from before `spend:` existed: a charge and an adjustment move both, and every read
 takes the larger. A build from before the split therefore comes back to whole counters, except for
 a key rotated since, whose new record counts from the rotation; and what that build counts on a
-shared store still gates the key. `CarrySpend` raises each spend record to its key record's fields,
-never lowering one: the one-off that brings the old counters across, which a key needs before its
-first rotation. `POST /grove-admin/migrate` runs it, and only on a box in maintenance with no
-request in flight, so nothing from before the split is still charging the key records. While both
+shared store still gates the key. The `carry_spend` [patch](#patches) raises each spend record to
+its key record's fields, never lowering one: the one-off that brings the old counters across, which
+a key needs before its first rotation. It runs only on a box in maintenance with no request in
+flight, so nothing from before the split is still charging the key records. While both
 are read, a correction below zero on one of them is hidden by the other: the key is gated early,
 never late.
 `budget_window` picks the field: `month` (or blank) is the above; `total` lands and reads every
@@ -270,6 +270,32 @@ serves no dialect: a data path there is a 404 naming the base it belongs under.
 - A route with no `kind` is `direct`, which is what every route pushed before the split was.
 - A route with no `upstream_model` sends the caller's `model` unchanged, which is what every route
   pushed before the vendor split did.
+
+## Patches
+
+A release that changes what the store already holds ships a patch in `patches/`: one file, and one
+line in `all` (`patches/patches.go`), which is also the order they are meant to run in.
+`Store.Patches` names them and `Store.Migrate` runs the one named; `GET /grove-admin/patches` and
+`POST /grove-admin/migrate` are their only callers.
+
+Nothing here records what ran. The control plane does, per store: it asks a box what it ships, asks
+for each patch its record does not hold as done, and keeps every run, running, done or failed. It
+also puts every gateway on the store in maintenance first, which is why a patch runs once per store
+and not once per box.
+
+- Safe to run again. A run that was cut short, or one the control plane lost the answer to, is
+  asked for again.
+- It adds the new shape or deletes the old one, never both. The release that moves data adds; a
+  later one deletes, once no binary reads the old shape. Either half is then safe to stop midway.
+- It owns its Lua whole and borrows nothing from the scripts the store runs live, so a later change
+  to those cannot change what a patch does.
+- It answers one line saying what it did. The control plane keeps that line, so word it for a person.
+- Its name is what the control plane's record is kept under: never rename one that has shipped.
+- Delete the file and its line once every store's record holds it as done.
+
+A patch that fails is logged and answered as a 500 naming it. Nothing is undone: Redis rolls
+nothing back, a script that errors keeps what it had written, and the rules above make a half-run
+store one the binary reads correctly and the next run finishes.
 
 ## Add a storage backend
 

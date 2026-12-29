@@ -25,6 +25,7 @@ cmd/pathway      the only package that knows all four exist
   - needs the request or response, or may refuse: a **middleware** (one file, one `Register`, a name in the chain)
   - rewrites the request body: a **transform** (one file, one `Register`, a name in the list)
   - changes where data lives: a **repository implementation** (one folder, one line in `main.go`)
+  - changes what the store already holds: a **patch** (one file in `repository/redis/patches/`, one line in its list)
   - an upstream differs: a method on that vendor's type in `service/vendor/`
 - Chain order is the semantics. `drain` stays above `auth`; `meter` stays directly below `route`. Anything that claims an in-flight slot must release it.
 - A refusal is a `domain.Denial`, answered through `transport/respond`. Do not add per-package error types.

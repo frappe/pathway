@@ -49,11 +49,20 @@ store, by the id the control plane pushed it under, off the counter the cap is g
 (`spent:<month>` in `spend:<key prefix>`, or on `key:<id>` when that is larger). A key not held
 here is left out. One script, the drains untouched: the figure a cap check is made on.
 
-`POST /grove-admin/migrate` runs this binary's one-off changes to what the store already holds and
-answers `{"migrations": ["<what one did>", ...]}`. Each is safe to run again. The control plane
-calls it while it updates the box; 409 unless the box is in maintenance with nothing in flight.
-The one it runs today raises each key record's `spent:` fields into `spend:<key prefix>`, never
-lowering one, for the release that moved spend there.
+`GET /grove-admin/patches` answers `{"version": "<release>", "patches": ["<name>", ...]}`: the
+one-off changes this binary makes to what the store already holds, in the order to run them, and
+the release it was built from. Just after a deploy the binary it replaced can still hold the port,
+so the control plane asks until `version` is the release it installed.
+
+`POST /grove-admin/migrate` with `{"patch": "<name>"}` runs that one and answers
+`{"patch": "<name>", "did": "<what it did>"}`. Each is safe to run again. Which of them a store
+still needs is the control plane's to know: it keeps every run against the store and asks only for
+those not done there. 409 unless the box is in maintenance with nothing in flight, 400 for a name
+this binary does not ship, and a patch that fails is a 500 whose message names it, with nothing
+undone. They are the patches in `repository/redis/patches/`
+([Patches](../../repository/redis/README.md#patches)). The one there today raises each key
+record's `spent:` fields into `spend:<key prefix>`, never lowering one, for the release that moved
+spend there.
 
 `GET /grove-admin/usage[?keys=p1,p2]` answers `{"drains": {"<drain id>": {"<prefix>": {"<YYYY-MM-DD>":
 hash}}}}` and deletes nothing. A live counter is one key's usage for one UTC day — the day this box

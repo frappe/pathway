@@ -39,7 +39,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AKeyCountsItsSpendPerWindow", aKeyCountsItsSpendPerWindow},
 		{"AKeyCarriesItsCapMessage", aKeyCarriesItsCapMessage},
 		{"AKeyUnderANewIDKeepsItsSpend", aKeyUnderANewIDKeepsItsSpend},
-		{"CarrySpendMovesNoCounterAlreadyCarried", carrySpendMovesNoCounterAlreadyCarried},
+		{"EveryPatchRunTwiceMovesNoSpend", everyPatchRunTwiceMovesNoSpend},
 		{"ATeamCarriesItsAllowedIPs", aTeamCarriesItsAllowedIPs},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
@@ -484,9 +484,9 @@ func aKeyUnderANewIDKeepsItsSpend(t *testing.T, store repository.Store) {
 	}
 }
 
-// CarrySpend reads every key record and leaves a counter that is already under the prefix as it is,
-// however often it runs.
-func carrySpendMovesNoCounterAlreadyCarried(t *testing.T, store repository.Store) {
+// Every patch the store ships leaves a counter that is already where this binary reads it as it
+// is, however often it runs.
+func everyPatchRunTwiceMovesNoSpend(t *testing.T, store repository.Store) {
 	must(t, store.Keys.Upsert(ctx, []repository.KeyUpsert{
 		{MeterID: "k1", Prefix: "abc", Status: "active"}, {MeterID: "k2", Prefix: "def", Status: "active"},
 	}))
@@ -494,8 +494,10 @@ func carrySpendMovesNoCounterAlreadyCarried(t *testing.T, store repository.Store
 		t.Fatal(err)
 	}
 	for range 2 {
-		if read, err := store.Keys.CarrySpend(ctx); err != nil || read != 2 {
-			t.Fatalf("CarrySpend = %d, %v; want the 2 key records read", read, err)
+		for _, patch := range store.Patches {
+			if _, err := store.Migrate(ctx, patch); err != nil {
+				t.Fatalf("Migrate %s: %v", patch, err)
+			}
 		}
 	}
 	if spent, err := store.Keys.Spent(ctx, []string{"k1", "k2"}); err != nil || spent["k1"] != 300 || spent["k2"] != 0 {

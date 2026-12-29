@@ -118,7 +118,9 @@ func TestRepositoriesDependOnlyOnDomain(t *testing.T) {
 			switch {
 			case path == "github.com/frappe/pathway/internal/domain",
 				path == "github.com/frappe/pathway/internal/repository",
-				path == "github.com/frappe/pathway/internal/repository/storetest":
+				path == "github.com/frappe/pathway/internal/repository/storetest",
+				// a store's own one-off patches: the same ring, and the same folder
+				path == "github.com/frappe/pathway/internal/repository/redis/patches":
 			default:
 				t.Errorf("%s imports %s — a repository knows domain types and nothing else", file, path)
 			}
