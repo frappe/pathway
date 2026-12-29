@@ -4,6 +4,7 @@ package redis
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -387,7 +388,7 @@ func TestATotalKeySpendsUnderOneField(t *testing.T) {
 }
 
 // A build from before spend:<key prefix> counted on the key record. That counter still gates the
-// key, a charge lands in both, CarrySpend raises the prefix's record and lowers nothing, and the
+// key, a charge lands in both, the carry_spend patch raises the prefix's record and lowers nothing, and the
 // key then keeps its spend when it comes back under a new id.
 func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
 	client, state := liveStore(t)
@@ -426,8 +427,9 @@ func TestSpendOnAKeyRecordIsCarriedToItsPrefix(t *testing.T) {
 	}
 
 	for range 2 {
-		if read, err := client.Store().Keys.CarrySpend(ctx); err != nil || read != 1 {
-			t.Fatalf("CarrySpend = %d, %v; want the one key record read", read, err)
+		want := []string{"spend carried under the key prefix for 1 keys"}
+		if done, err := client.Store().Migrate(ctx); err != nil || !slices.Equal(done, want) {
+			t.Fatalf("Migrate = %q, %v; want %q", done, err, want)
 		}
 	}
 	if h := client.rdb.HGetAll(ctx, "spend:abc").Val(); h["spent:total"] != "950" || h["spent:2000-01"] != "70" {

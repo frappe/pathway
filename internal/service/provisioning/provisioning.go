@@ -129,9 +129,9 @@ func (s *Service) AdjustSpent(ctx context.Context, meterID, id string, delta int
 	return s.store.Keys.AdjustSpent(ctx, meterID, id, delta)
 }
 
-// CarrySpend brings the spend a build from before spend:<key prefix> counted under each key's prefix.
-func (s *Service) CarrySpend(ctx context.Context) (int, error) {
-	return s.store.Keys.CarrySpend(ctx)
+// Migrate runs this binary's one-off changes to what the store already holds. → a line for each.
+func (s *Service) Migrate(ctx context.Context) ([]string, error) {
+	return s.store.Migrate(ctx)
 }
 
 // Spent answers each key's spend this month on this store in nano-USD, by the id it was pushed

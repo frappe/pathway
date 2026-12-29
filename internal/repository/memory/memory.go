@@ -85,6 +85,8 @@ func (s *Store) Repositories() repository.Store {
 		Sessions: sessions{s}, InFlight: inFlight{s}, Health: health{s},
 		Usage: usage{s}, Limits: limits{s}, State: state{s}, ProviderKeys: providerKeys{s},
 		Ping: func(context.Context) error { return s.failed("ping") },
+		// Nothing here was ever written in an older shape.
+		Migrate: func(context.Context) ([]string, error) { return []string{}, s.failed("migrate") },
 	}
 }
 
@@ -248,13 +250,6 @@ func (k keys) Spent(_ context.Context, ids []string) (map[string]int64, error) {
 		}
 	}
 	return out, nil
-}
-
-// CarrySpend has nothing to carry: this store never counted on the key record apart from its prefix.
-func (k keys) CarrySpend(context.Context) (int, error) {
-	k.s.mu.Lock()
-	defer k.s.mu.Unlock()
-	return len(k.s.Keys), k.s.failed("keys")
 }
 
 // AdjustSpent matches the real one: once per id, and only on a key the store knows.

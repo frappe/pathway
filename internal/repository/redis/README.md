@@ -78,10 +78,10 @@ record outlives its key (about 100 bytes a revoked key). The key's own record ho
 `spent:` fields, from before `spend:` existed: a charge and an adjustment move both, and every read
 takes the larger. A build from before the split therefore comes back to whole counters, except for
 a key rotated since, whose new record counts from the rotation; and what that build counts on a
-shared store still gates the key. `CarrySpend` raises each spend record to its key record's fields,
-never lowering one: the one-off that brings the old counters across, which a key needs before its
-first rotation. `POST /grove-admin/migrate` runs it, and only on a box in maintenance with no
-request in flight, so nothing from before the split is still charging the key records. While both
+shared store still gates the key. The `carry_spend` [patch](#patches) raises each spend record to
+its key record's fields, never lowering one: the one-off that brings the old counters across, which
+a key needs before its first rotation. It runs only on a box in maintenance with no request in
+flight, so nothing from before the split is still charging the key records. While both
 are read, a correction below zero on one of them is hidden by the other: the key is gated early,
 never late.
 `budget_window` picks the field: `month` (or blank) is the above; `total` lands and reads every
@@ -270,6 +270,21 @@ serves no dialect: a data path there is a 404 naming the base it belongs under.
 - A route with no `kind` is `direct`, which is what every route pushed before the split was.
 - A route with no `upstream_model` sends the caller's `model` unchanged, which is what every route
   pushed before the vendor split did.
+
+## Patches
+
+A release that changes what the store already holds ships a patch in `patches/`: one file, and one
+line in `all` (`patches/patches.go`), which is also the order they run in. `Store.Migrate` runs the
+list, and `POST /grove-admin/migrate` is its only caller.
+
+- Safe to run again. Every gateway on a shared store runs the list when the control plane asks it
+  to, and a build not yet replaced may have written the old shape in between.
+- It owns its Lua whole and borrows nothing from the scripts the store runs live, so a later change
+  to those cannot change what a patch does.
+- It answers one line saying what it did. The control plane keeps that line, so word it for a person.
+- Delete the file and its line once every box runs a release past the one it was written for.
+
+Nothing here records what ran: the control plane does.
 
 ## Add a storage backend
 

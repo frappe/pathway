@@ -52,8 +52,10 @@ here is left out. One script, the drains untouched: the figure a cap check is ma
 `POST /grove-admin/migrate` runs this binary's one-off changes to what the store already holds and
 answers `{"migrations": ["<what one did>", ...]}`. Each is safe to run again. The control plane
 calls it while it updates the box; 409 unless the box is in maintenance with nothing in flight.
-The one it runs today raises each key record's `spent:` fields into `spend:<key prefix>`, never
-lowering one, for the release that moved spend there.
+They are the patches in `repository/redis/patches/`, run in the order that folder lists them
+([Patches](../../repository/redis/README.md#patches)). The one there today raises each key
+record's `spent:` fields into `spend:<key prefix>`, never lowering one, for the release that moved
+spend there.
 
 `GET /grove-admin/usage[?keys=p1,p2]` answers `{"drains": {"<drain id>": {"<prefix>": {"<YYYY-MM-DD>":
 hash}}}}` and deletes nothing. A live counter is one key's usage for one UTC day — the day this box

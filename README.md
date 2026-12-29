@@ -265,6 +265,7 @@ It is not architecture for its own sake — it bought three specific things:
 | How many tokens did that cost? | `domain/usage.go` — `ParseUsage` | [service/metering](internal/service/metering/README.md) |
 | Is this target broken? | `domain/health.go` | [Passive ejection](internal/service/routing/README.md#passive-ejection) |
 | What does Redis look like? | `repository/redis/` — every key name and TTL | [repository/redis](internal/repository/redis/README.md) |
+| One-off changes to what the store already holds | `repository/redis/patches/` — a file a patch, listed in `patches.go` | [Patches](internal/repository/redis/README.md#patches) |
 | What the control plane pushes and pulls | `service/provisioning/`, `transport/http/admin.go` | [service/provisioning](internal/service/provisioning/README.md) |
 | The request pipeline | `transport/http/middleware/builtin.go` | [transport/http/middleware](internal/transport/http/middleware/README.md) |
 | The proxy itself | `transport/http/proxy/` | [transport/http/proxy](internal/transport/http/proxy/README.md) |

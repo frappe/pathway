@@ -423,13 +423,12 @@ func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, http.StatusConflict, "migrations run only in maintenance with no request in flight")
 		return
 	}
-	// ponytail: the one there is. Goes with the key record's own spent fields (spendLua).
-	read, err := s.provisioning.CarrySpend(r.Context())
+	done, err := s.provisioning.Migrate(r.Context())
 	if err != nil {
 		respond.Error(w, http.StatusInternalServerError, "key store error")
 		return
 	}
-	respond.JSON(w, map[string]any{"migrations": []string{fmt.Sprintf("spend carried under the key prefix for %d keys", read)}})
+	respond.JSON(w, map[string]any{"migrations": done})
 }
 
 func (s *Server) deleteRecords(w http.ResponseWriter, r *http.Request, remove func(context.Context, []string) (int, error)) {

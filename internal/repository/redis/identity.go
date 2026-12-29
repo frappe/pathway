@@ -3,7 +3,6 @@ package redis
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -335,45 +334,6 @@ func (k keys) Spent(ctx context.Context, ids []string) (map[string]int64, error)
 		}
 	}
 	return out, nil
-}
-
-// carryScript raises each key's spend record to what the key's own record counts, field by field,
-// and never lowers one.
-//
-// KEYS key:<meter id>, ...
-var carryScript = redis.NewScript(spendLua + `
-for _, key in ipairs(KEYS) do
-  local record = spend_record(key)
-  local own = record and redis.call('HGETALL', key) or {}
-  for i = 1, #own, 2 do
-    if string.sub(own[i], 1, 6) == 'spent:' then
-      local carried = redis.call('HGET', record, own[i]) or '0'
-      if tonumber(own[i + 1]) > tonumber(carried) then
-        redis.call('HSET', record, own[i], own[i + 1])
-      end
-    end
-  end
-end
-return #KEYS
-`)
-
-// CarrySpend runs carryScript over every key record, so a key keeps what it spent when its record
-// goes. Safe to run again: a counter already carried is left alone.
-func (k keys) CarrySpend(ctx context.Context) (int, error) {
-	ids, err := scanKeys(ctx, k.rdb, "key:")
-	if err != nil {
-		return 0, err
-	}
-	for chunk := range slices.Chunk(ids, pipelineChunk) {
-		records := make([]string, len(chunk))
-		for i, id := range chunk {
-			records[i] = "key:" + id
-		}
-		if err := carryScript.Run(ctx, k.rdb, records).Err(); err != nil {
-			return 0, err
-		}
-	}
-	return len(ids), nil
 }
 
 func flag(b bool) string {

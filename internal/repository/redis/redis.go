@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/frappe/pathway/internal/repository"
+	"github.com/frappe/pathway/internal/repository/redis/patches"
 )
 
 // Client owns the connection. The repositories are thin values over it — separate types because
@@ -83,5 +84,6 @@ func (c *Client) Store() repository.Store {
 
 		ProviderKeys: providerKeys{c.rdb},
 		Ping:         c.Ping,
+		Migrate:      func(ctx context.Context) ([]string, error) { return patches.Run(ctx, c.rdb) },
 	}
 }

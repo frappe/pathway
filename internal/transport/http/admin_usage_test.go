@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -135,6 +136,8 @@ func TestMigrationsRunOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
 	maintenance := false
 	logs := observability.Discard()
 	repos := store.Repositories()
+	want := []string{"first patch ran", "second patch ran"}
+	repos.Migrate = func(context.Context) ([]string, error) { return want, nil }
 	server := New(config.Config{AdminToken: "admin-token"}, Services{
 		Provisioning: provisioning.New(repos, logs.Process),
 		ProviderKeys: repos.ProviderKeys,
@@ -156,7 +159,6 @@ func TestMigrationsRunOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
 	var answer struct {
 		Migrations []string `json:"migrations"`
 	}
-	want := []string{"spend carried under the key prefix for 1 keys"}
 	if code, body := migrate(); code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || !slices.Equal(answer.Migrations, want) {
 		t.Fatalf("drained in maintenance = %d %s, want 200 with %q", code, body, want)
 	}
