@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -29,10 +30,8 @@ func scrubPayload(body []byte) []byte {
 	if len(body) <= mediaKeep && !mayHoldSecret(body) {
 		return body
 	}
-	var doc any
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber() // a re-encoded number must read as the client wrote it
-	if decoder.Decode(&doc) != nil {
+	doc, ok := decodeJSON(body)
+	if !ok {
 		// Not JSON: text, scanned whole. It holds no media this could recognise.
 		if redacted, changed := redactSecrets(string(body)); changed {
 			return []byte(redacted)
@@ -42,59 +41,164 @@ func scrubPayload(body []byte) []byte {
 	if !scrubValue(doc) {
 		return body
 	}
+	if encoded, ok := encodeJSON(doc); ok {
+		return encoded
+	}
+	return body
+}
+
+func decodeJSON(body []byte) (any, bool) {
+	var doc any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber() // a re-encoded number must read as the client wrote it
+	return doc, decoder.Decode(&doc) == nil
+}
+
+func encodeJSON(doc any) ([]byte, bool) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false) // a prompt's < and & stay as typed
 	if encoder.Encode(doc) != nil {
-		return body
+		return nil, false
 	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
-// scrubStream is scrubPayload per `data:` line of an event stream. A secret the model streams
-// across several events is never whole in one, and is not caught.
+// piece is one string of one stream event, and how to write it back.
+type piece struct {
+	line int
+	text string
+	set  func(string)
+}
+
+// scrubStream is scrubPayload for an event stream, with secrets looked for in what the events spell
+// together (one field, end to end): a model streams a key a few characters an event.
+// ponytail: decodes and holds every event, ~3x the old cost; find first, decode again, if it shows.
 func scrubStream(body []byte) []byte {
-	if len(body) <= mediaKeep && !mayHoldSecret(body) {
-		return body
-	}
 	lines := bytes.Split(body, []byte("\n"))
+	docs := make([]any, len(lines))
+	changed := map[int]bool{}
+	runs := map[string][]piece{}
+	dirty := false
 	for i, line := range lines {
-		if payload, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-			payload = bytes.TrimSpace(payload)
-			if scrubbed := scrubPayload(payload); !bytes.Equal(scrubbed, payload) {
-				lines[i] = append([]byte("data: "), scrubbed...)
-			}
+		payload, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
 		}
+		payload = bytes.TrimSpace(payload)
+		doc, ok := decodeJSON(payload)
+		if !ok {
+			// [DONE], or text that is not JSON.
+			if scrubbed := scrubPayload(payload); !bytes.Equal(scrubbed, payload) {
+				lines[i], dirty = append([]byte("data: "), scrubbed...), true
+			}
+			continue
+		}
+		docs[i] = doc
+		eachString(doc, "", func(path, key string, parent map[string]any, s string, set func(string)) {
+			if _, _, media := mediaOf(key, s, parent); !media {
+				runs[path] = append(runs[path], piece{i, s, set})
+			} else if scrubbed, did := scrubString(key, s, parent); did {
+				set(scrubbed)
+				changed[i] = true
+			}
+		})
+	}
+	for _, run := range runs {
+		for _, line := range redactAcross(run) {
+			changed[line] = true
+		}
+	}
+	for i := range changed {
+		if encoded, ok := encodeJSON(docs[i]); ok {
+			lines[i], dirty = append([]byte("data: "), encoded...), true
+		}
+	}
+	if !dirty {
+		return body
 	}
 	return bytes.Join(lines, []byte("\n"))
 }
 
-// scrubValue walks a decoded document in place and reports whether it changed anything.
+// redactAcross is redactSecrets over a run read end to end: the piece a secret starts in gets the
+// placeholder, the pieces it runs on into lose their share. It returns the lines it changed.
+func redactAcross(run []piece) (lines []int) {
+	text := joinPieces(run)
+	for _, format := range secretFormats {
+		if !format.possible(text) {
+			continue
+		}
+		spans := format.re.FindAllStringIndex(text, -1)
+		if spans == nil {
+			continue
+		}
+		// Back to front, so a cut never moves an offset still to be used.
+		end := len(text)
+		for i := len(run) - 1; i >= 0; i-- {
+			p := &run[i]
+			start := end - len(p.text)
+			for s := len(spans) - 1; s >= 0; s-- {
+				from, to := spans[s][0], spans[s][1]
+				if to <= start || from >= end {
+					continue
+				}
+				mark := ""
+				if from >= start {
+					mark = "[SECRET:" + format.label + "]"
+				}
+				p.text = p.text[:max(from, start)-start] + mark + p.text[min(to, end)-start:]
+				p.set(p.text)
+				lines = append(lines, p.line)
+			}
+			end = start
+		}
+		text = joinPieces(run)
+	}
+	return lines
+}
+
+func joinPieces(run []piece) string {
+	var text strings.Builder
+	for _, p := range run {
+		text.WriteString(p.text)
+	}
+	return text.String()
+}
+
+// scrubValue scrubs every string of a decoded document in place and reports whether any changed.
 func scrubValue(v any) bool {
 	changed := false
+	eachString(v, "", func(_, key string, parent map[string]any, s string, set func(string)) {
+		if scrubbed, did := scrubString(key, s, parent); did {
+			set(scrubbed)
+			changed = true
+		}
+	})
+	return changed
+}
+
+// eachString calls fn for every string of a decoded document; key and parent are an object's.
+func eachString(v any, path string, fn func(path, key string, parent map[string]any, s string, set func(string))) {
 	switch node := v.(type) {
 	case map[string]any:
 		for key, child := range node {
+			at := path + "." + key
 			if s, ok := child.(string); ok {
-				if scrubbed, did := scrubString(key, s, node); did {
-					node[key], changed = scrubbed, true
-				}
+				fn(at, key, node, s, func(to string) { node[key] = to })
 				continue
 			}
-			changed = scrubValue(child) || changed
+			eachString(child, at, fn)
 		}
 	case []any:
 		for i, child := range node {
+			at := path + "." + strconv.Itoa(i)
 			if s, ok := child.(string); ok {
-				if scrubbed, did := scrubString("", s, nil); did {
-					node[i], changed = scrubbed, true
-				}
+				fn(at, "", nil, s, func(to string) { node[i] = to })
 				continue
 			}
-			changed = scrubValue(child) || changed
+			eachString(child, at, fn)
 		}
 	}
-	return changed
 }
 
 // scrubString is one string value: media is replaced when big and otherwise kept untouched;

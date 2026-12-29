@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -161,4 +162,51 @@ func TestThePayloadLineCarriesNoSecrets(t *testing.T) {
 			t.Errorf("prompt = %q, want the body byte-for-byte", line["prompt"])
 		}
 	})
+}
+
+// A key streamed a few characters an event is in no one event, and must not be in the line either.
+func TestASecretStreamedInPiecesIsRedacted(t *testing.T) {
+	k, m, z := r("k", 6), r("m", 20), r("z", 20)
+	splits := map[string][]string{
+		"prefix cut":              {"the key is gr", "_" + k, m, z + " ok"},
+		"first piece a whole key": {"the key is gr_" + k + m, z + " ok"},
+	}
+	frames := map[string]string{
+		"openai chat":      `data: {"id":"c1","choices":[{"index":0,"delta":{"content":%q}}]}`,
+		"openai responses": `data: {"type":"response.output_text.delta","delta":%q}`,
+		"anthropic text":   `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`,
+		"anthropic tool":   `data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":%q}}`,
+	}
+	for frameName, frame := range frames {
+		for splitName, pieces := range splits {
+			untouched := fmt.Sprintf(frame, "hello")
+			stream := untouched + "\n\n"
+			for _, piece := range pieces {
+				stream += fmt.Sprintf(frame, piece) + "\n\n"
+			}
+			stream += "data: [DONE]\n\n"
+			line, w := payloadLine(t, func(s *State) { s.Raw = []byte(`{}`) }, post(),
+				func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, stream)
+				})
+			out := line["output"].(string)
+			for _, leaked := range []string{k, m, z} {
+				if strings.Contains(out, leaked) {
+					t.Errorf("%s, %s: output still holds %q", frameName, splitName, leaked)
+				}
+			}
+			for _, want := range []string{`"the key is [SECRET:grove-api-key]"`, `" ok"`, untouched + "\n", "data: [DONE]"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s, %s: output lacks %q:\n%s", frameName, splitName, want, out)
+				}
+			}
+			if strings.Count(out, "[SECRET:") != 1 {
+				t.Errorf("%s, %s: want one placeholder:\n%s", frameName, splitName, out)
+			}
+			if w.Body.String() != stream {
+				t.Errorf("%s, %s: the client's stream was changed", frameName, splitName)
+			}
+		}
+	}
 }

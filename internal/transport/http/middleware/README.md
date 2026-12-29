@@ -169,13 +169,15 @@ What is kept:
   little: Ethereum (`0x` + exactly 64 hex) and JWT (three dotted parts). OpenRouter's two Bitcoin
   WIF formats are left out on purpose: they have no prefix, only a length and an alphabet ordinary
   ids share. A `BEGIN … PRIVATE KEY` cut off before its `END` line is redacted to the end of the
-  text. It runs on every string in the prompt, output (each stream event on its own) and upload
-  fields — but not inside inline media, where a base64 image can hold runs shaped like a key and
-  redacting them would corrupt it — and not on a file response. What it misses: a secret the model
-  streams across several events, anything without a known prefix (a password), and the shape-alikes
-  it catches wrongly (an Ethereum transaction hash looks like a private key, as OpenRouter also
-  accepts). A body with no secret and no big media is logged byte-for-byte; one with either is
-  re-encoded.
+  text. It runs on every string in the prompt, output and upload fields — but not inside inline
+  media, where a base64 image can hold runs shaped like a key and redacting them would corrupt it —
+  and not on a file response. A stream is read as what its events spell together, the strings at
+  one place in every event (`choices.0.delta.content`) end to end, because a model streams a key a
+  few characters an event: the event the key starts in gets the placeholder and the events it runs
+  on into lose their share of it. What it misses: anything without a known prefix (a password), and
+  the shape-alikes it catches wrongly (an Ethereum transaction hash looks like a private key, as
+  OpenRouter also accepts). A body with no secret and no big media is logged byte-for-byte; one
+  with either is re-encoded, a stream only in the events that changed.
 
 A text response is held in memory until its line is written; a long stream for an opted-in user
 costs its size.
