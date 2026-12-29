@@ -293,7 +293,12 @@ and not once per box.
 - Its name is what the control plane's record is kept under: never rename one that has shipped.
 - Delete the file and its line once every store's record holds it as done.
 
-A patch that fails is logged and answered as a 500 naming it. Nothing is undone: Redis rolls
+Every run is in the box's patch log (`GROVE_PATCH_LOG`, the process log when blank): `patch started`,
+then `patch ran` with what it did or `patch failed` with why, each with the patch's name, the
+build's `version` and, at the end, `duration_ms`. A start with no end after it is a run the process
+did not survive. A failure is in the error log as well.
+
+A patch that fails is answered as a 500 naming it. Nothing is undone: Redis rolls
 nothing back, a script that errors keeps what it had written, and the rules above make a half-run
 store one the binary reads correctly and the next run finishes.
 

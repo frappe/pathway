@@ -1,9 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -131,7 +134,7 @@ func TestSpendAdjust(t *testing.T) {
 }
 
 // patchServer is a gateway whose store ships two patches, the second of which fails.
-func patchServer(maintenance *bool) *Server {
+func patchServer(maintenance *bool, patchLog io.Writer) *Server {
 	logs := observability.Discard()
 	repos := memory.New().Repositories()
 	repos.Patches = []string{"first", "second"}
@@ -146,13 +149,14 @@ func patchServer(maintenance *bool) *Server {
 		ProviderKeys: repos.ProviderKeys,
 		Maintenance:  func() bool { return *maintenance },
 		Version:      "v0.0.9",
+		Patch:        slog.New(slog.NewJSONHandler(patchLog, nil)),
 	}, logs.Process)
 }
 
 // The control plane reads which patches this binary ships, in order, and which release answered.
 func TestTheBoxListsItsPatchesAndItsVersion(t *testing.T) {
 	maintenance := false
-	w := adminCall(t, patchServer(&maintenance).AdminHandler(), http.MethodGet, "/grove-admin/patches", "")
+	w := adminCall(t, patchServer(&maintenance, io.Discard).AdminHandler(), http.MethodGet, "/grove-admin/patches", "")
 	var answer struct {
 		Version string   `json:"version"`
 		Patches []string `json:"patches"`
@@ -167,7 +171,7 @@ func TestTheBoxListsItsPatchesAndItsVersion(t *testing.T) {
 // replaced may still be writing the old shape. The one named runs, and what it did comes back.
 func TestAPatchRunsOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
 	maintenance := false
-	server := patchServer(&maintenance)
+	server := patchServer(&maintenance, io.Discard)
 	migrate := func() (int, string) {
 		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", `{"patch":"first"}`)
 		return w.Code, w.Body.String()
@@ -195,7 +199,7 @@ func TestAPatchRunsOnlyInMaintenanceWithNothingInFlight(t *testing.T) {
 // control plane records either against the store.
 func TestAFailedOrUnknownPatchIsRefusedByName(t *testing.T) {
 	maintenance := true
-	server := patchServer(&maintenance)
+	server := patchServer(&maintenance, io.Discard)
 	for _, c := range []struct {
 		body, says string
 		code       int
@@ -208,6 +212,32 @@ func TestAFailedOrUnknownPatchIsRefusedByName(t *testing.T) {
 		w := adminCall(t, server.AdminHandler(), http.MethodPost, "/grove-admin/migrate", c.body)
 		if w.Code != c.code || !strings.Contains(w.Body.String(), c.says) {
 			t.Errorf("%s = %d %s, want %d saying %q", c.body, w.Code, w.Body.String(), c.code, c.says)
+		}
+	}
+}
+
+// The patch log holds every run: a line as it starts, then what it did or why it failed, each with
+// the patch's name. A request refused before the patch ran writes none.
+func TestEachPatchRunIsInThePatchLog(t *testing.T) {
+	maintenance := true
+	var lines bytes.Buffer
+	handler := patchServer(&maintenance, &lines).AdminHandler()
+	for _, body := range []string{`{"patch":"first"}`, `{"patch":"second"}`, `{"patch":"third"}`} {
+		adminCall(t, handler, http.MethodPost, "/grove-admin/migrate", body)
+	}
+	written := strings.Split(strings.TrimSpace(lines.String()), "\n")
+	want := []string{
+		`"msg":"patch started","patch":"first"`,
+		`"msg":"patch ran","patch":"first","did":"first ran"`,
+		`"msg":"patch started","patch":"second"`,
+		`"msg":"patch failed","patch":"second","err":"store gone"`,
+	}
+	if len(written) != len(want) {
+		t.Fatalf("patch log has %d lines, want %d: %s", len(written), len(want), lines.String())
+	}
+	for i, line := range written {
+		if !strings.Contains(line, want[i]) {
+			t.Errorf("line %d = %s, want it to hold %s", i, line, want[i])
 		}
 	}
 }

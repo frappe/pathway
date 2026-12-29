@@ -427,6 +427,7 @@ func (s *Server) handleAdminPatches(w http.ResponseWriter, _ *http.Request) {
 // POST /grove-admin/migrate {"patch": name} — run one of them, safe to run again, and answer what
 // it did. Which a store still needs is the control plane's to know. Refused unless this box is in
 // maintenance with nothing running; a patch that fails is a 500 naming it, and nothing is undone.
+// Each run is in the patch log: when it started, and what it did or why it failed.
 func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Patch string `json:"patch"`
@@ -442,11 +443,17 @@ func (s *Server) handleAdminMigrate(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, http.StatusConflict, "patches run only in maintenance with no request in flight")
 		return
 	}
+	// The start has its own line: one with no end after it is a run the process did not survive.
+	started := time.Now()
+	s.patches.Info("patch started", "patch", body.Patch)
 	did, err := s.provisioning.Migrate(r.Context(), body.Patch)
+	took := time.Since(started).Milliseconds()
 	if err != nil {
+		s.patches.Error("patch failed", "patch", body.Patch, "err", err, "duration_ms", took)
 		respond.Error(w, http.StatusInternalServerError, fmt.Sprintf("patch %s failed: %v", body.Patch, err))
 		return
 	}
+	s.patches.Info("patch ran", "patch", body.Patch, "did", did, "duration_ms", took)
 	respond.JSON(w, map[string]any{"patch": body.Patch, "did": did})
 }
 

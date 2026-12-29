@@ -59,7 +59,8 @@ so the control plane asks until `version` is the release it installed.
 still needs is the control plane's to know: it keeps every run against the store and asks only for
 those not done there. 409 unless the box is in maintenance with nothing in flight, 400 for a name
 this binary does not ship, and a patch that fails is a 500 whose message names it, with nothing
-undone. They are the patches in `repository/redis/patches/`
+undone. Each run writes its start and its end to the patch log (`GROVE_PATCH_LOG`). They are the
+patches in `repository/redis/patches/`
 ([Patches](../../repository/redis/README.md#patches)). The one there today raises each key
 record's `spent:` fields into `spend:<key prefix>`, never lowering one, for the release that moved
 spend there.

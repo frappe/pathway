@@ -3,6 +3,7 @@
 package http
 
 import (
+	"cmp"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -59,6 +60,8 @@ type Server struct {
 	retention func() time.Duration
 	// version is the release this binary was built from.
 	version string
+	// patches is where a store patch's start and end are written.
+	patches *slog.Logger
 }
 
 // usageRetention is the configured window, or three days on a server built without one (tests).
@@ -84,6 +87,8 @@ type Services struct {
 	Drain        middleware.DrainState
 	Access       *slog.Logger
 	Payload      *slog.Logger
+	// Patch takes a line as a store patch starts and one as it ends; nil writes them to log.
+	Patch *slog.Logger
 	// MaxBodyBytes and Maintenance are read per request, so a reload moves them.
 	MaxBodyBytes func() int64
 	Maintenance  func() bool
@@ -98,7 +103,7 @@ func New(cfg config.Config, svc Services, log *slog.Logger) *Server {
 		admission: svc.Admission, routing: svc.Routing, metering: svc.Metering,
 		catalog: svc.Catalog, provisioning: svc.Provisioning, providerKeys: svc.ProviderKeys, proxy: svc.Proxy,
 		log: log, drain: svc.Drain, maintenance: svc.Maintenance, retention: svc.UsageRetention,
-		version: svc.Version,
+		version: svc.Version, patches: cmp.Or(svc.Patch, log),
 		deps: middleware.Deps{
 			Admission: svc.Admission, Routing: svc.Routing, Metering: svc.Metering,
 			Transform: svc.Transform, ProviderKeys: svc.ProviderKeys, Drain: svc.Drain, Maintenance: svc.Maintenance,

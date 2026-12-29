@@ -21,6 +21,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
 | `GROVE_ACCESS_LOG` | file for the per-request line; blank → stdout |
 | `GROVE_ERROR_LOG` | file mirroring Warn and above out of the process log; blank → stdout only |
 | `GROVE_PAYLOAD_LOG` | file for prompts and outputs of users flagged `log_payloads`; customer content, so its own file and retention. Blank turns `payloadlog` off box-wide |
+| `GROVE_PATCH_LOG` | file for one line as a store patch starts and one as it ends (`POST /grove-admin/migrate`); blank → stdout |
 | `GROVE_CONFIG` | tunables path; default `/etc/pathway/config.json` |
 | `GROVE_PID_FILE` | optional |
 
