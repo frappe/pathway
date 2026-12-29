@@ -73,6 +73,7 @@ func diff(previous, next Resolved) []string {
 	add("max_body_bytes", previous.MaxBodyBytes != next.MaxBodyBytes)
 	add("upstream_read_timeout", previous.UpstreamReadTimeout != next.UpstreamReadTimeout)
 	add("realtime_max_duration", previous.RealtimeMaxDuration != next.RealtimeMaxDuration)
+	add("realtime_bill_every", previous.RealtimeBillEvery != next.RealtimeBillEvery)
 	add("upstream_tls_verify", previous.UpstreamTLSVerify != next.UpstreamTLSVerify)
 	add("upstream_keepalive_timeout", previous.UpstreamKeepaliveTimeout != next.UpstreamKeepaliveTimeout)
 	add("drain_timeout", previous.DrainTimeout != next.DrainTimeout)

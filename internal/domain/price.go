@@ -36,12 +36,19 @@ func (t CounterTable) row(name string) (Counter, bool) {
 	return Counter{}, false
 }
 
-// Divisor is how many of counter one rate buys: 1 for a counter the table does not hold.
-func (t CounterTable) Divisor(counter string) int64 {
-	if row, known := t.row(counter); known && row.Divisor > 0 {
-		return row.Divisor
+// ExactStep is the least amount of counter whose price is a whole nano-USD, as is every multiple
+// of it: the divisor over what it shares with the rate. 1 for a counter that costs nothing.
+func (t CounterTable) ExactStep(counter string, rates map[string]int64) int64 {
+	row, _ := t.row(counter)
+	rate := t.Rate(counter, rates)
+	if row.Divisor <= 0 || rate <= 0 {
+		return 1
 	}
-	return 1
+	shared := row.Divisor
+	for rest := rate; rest != 0; {
+		shared, rest = rest, shared%rest
+	}
+	return row.Divisor / shared
 }
 
 // Variant is the derived counter root is counted under for a request of this prompt size: the

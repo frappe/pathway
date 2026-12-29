@@ -60,7 +60,9 @@ func (p *Proxy) trackRealtime(upstream io.ReadWriteCloser, cut context.CancelCau
 		p.mu.RLock()
 		interval := p.opts.RealtimeTick
 		p.mu.RUnlock()
-		go session.every(interval, tick)
+		if interval > 0 {
+			go session.every(interval, tick)
+		}
 	}
 	return session
 }

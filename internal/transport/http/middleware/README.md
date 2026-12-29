@@ -86,15 +86,16 @@ among the models that give `transcription`: the path is claimed by that output l
 consequences:
 
 - **A session is billed as it runs.** `meter` is deferred, and for a hijacked connection the handler
-  does not return until the session ends, so every minute an open session accrues the seconds it
-  has run since the last time, as a part under its own id (`<request id>:<n>`): a gateway that dies
-  under a session has charged all but its last minute. A part is whole units of the `audio_seconds`
-  rate only — whole minutes at a per-minute rate — so its price is exact: the control plane allows
-  for truncation once per request, and a part carries no `request_count`. At close the session
-  records one `request_count` and what the parts left of its connected wall-clock duration
-  (rounded up), so the parts add up to what one record at the end would have held. `audio_seconds`
-  is priced when the pushed `pricing.counters` table includes it. There are no token counts: once
-  the connection is hijacked the usage tee never sees a frame.
+  does not return until the session ends, so every `realtime_bill_every` (`10s`; `0s` turns it off)
+  an open session accrues the seconds it has run since the last time, as a part under its own id
+  (`<request id>:<n>`): a gateway that dies under a session has charged all but its last seconds. A
+  part is only seconds whose price is a whole nano-USD — every second at a per-minute rate that is
+  a multiple of 60 nano-USD, as $0.0033 a minute is; whole minutes at a rate that shares nothing
+  with 60 — because the control plane allows for truncation once per request, and a part carries no
+  `request_count`. At close the session records one `request_count` and what the parts left of its
+  connected wall-clock duration (rounded up), so the parts add up to what one record at the end
+  would have held. `audio_seconds` is priced when the pushed `pricing.counters` table includes it.
+  There are no token counts: once the connection is hijacked the usage tee never sees a frame.
 - **The in-flight slot is held for the whole session.** The capacity gate was written for requests
   measured in seconds, so a long realtime session makes its engine look busier than it is.
   `realtime_max_duration` defaults to `4h` (`0` disables it) to cap session length and force slot

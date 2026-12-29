@@ -482,10 +482,10 @@ func newMeter(deps Deps) (Middleware, error) {
 					billed.Lock()
 					defer billed.Unlock()
 					pricing := state.Decision.Route.Pricing
-					// Whole units of the rate only, so a part's price is exact: the control plane
-					// allows for truncation once per request, and a part is not one.
+					// Only seconds whose price is a whole nano-USD: the control plane allows for
+					// truncation once per request, and a part is not one.
 					seconds := int64(time.Since(state.Outcome.UpgradedAt)/time.Second) - billed.seconds
-					seconds -= seconds % pricing.Table().Divisor("audio_seconds")
+					seconds -= seconds % pricing.Table().ExactStep("audio_seconds", pricing.Rates)
 					if billed.closed || seconds <= 0 {
 						return
 					}

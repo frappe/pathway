@@ -62,7 +62,8 @@ type Outcome struct {
 	// when the target could not even be parsed.
 	Hop        *Hop
 	UpgradedAt time.Time
-	// Tick, the caller's to set, is called every Options.RealtimeTick a realtime session stays open.
+	// Tick, the caller's to set, is called every Options.RealtimeTick a realtime session stays open;
+	// never when that is 0.
 	Tick func()
 }
 
@@ -107,9 +108,6 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.ReadTimeout <= 0 {
 		o.ReadTimeout = 600 * time.Second
-	}
-	if o.RealtimeTick <= 0 {
-		o.RealtimeTick = time.Minute
 	}
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = 10 * time.Second

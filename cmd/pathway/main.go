@@ -197,6 +197,7 @@ func (b *built) applyScalars(next config.Resolved) {
 	b.proxy.Reconfigure(proxy.Options{
 		ReadTimeout:         next.UpstreamReadTimeout,
 		RealtimeMaxDuration: next.RealtimeMaxDuration,
+		RealtimeTick:        next.RealtimeBillEvery,
 		KeepaliveTimeout:    next.UpstreamKeepaliveTimeout,
 		VerifyUpstream:      next.UpstreamTLSVerify,
 		StreamTimeline:      next.StreamTimeline,

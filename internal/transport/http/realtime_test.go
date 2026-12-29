@@ -327,10 +327,12 @@ func drainedSoFar(t *testing.T, store *memory.Store, id string) map[string]int64
 }
 
 // A session is billed as it runs, so a gateway that dies under one has charged all but its last
-// tick. A part is whole units of the rate — a per-minute rate bills nothing of a second — the
-// request is counted once, at the end, and the parts add up to what one record would have held.
+// tick. A part is only seconds whose price is a whole nano-USD — every one at 6000 a minute, none
+// short of a minute at 6001 — the request is counted once, at the end, and the parts add up to
+// what one record would have held.
 func TestAnOpenRealtimeSessionIsBilledAsItRuns(t *testing.T) {
-	for name, divisor := range map[string]int64{"per second": 1, "per minute": 60} {
+	const divisor = 60
+	for name, rate := range map[string]int64{"a rate every second prices exactly": 6_000, "a rate only a minute does": 6_001} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
@@ -338,7 +340,7 @@ func TestAnOpenRealtimeSessionIsBilledAsItRuns(t *testing.T) {
 			route.Pricing = &domain.Pricing{
 				ID:       "mp-asr",
 				Counters: domain.CounterTable{{Name: "request_count", Divisor: 1}, {Name: "audio_seconds", Divisor: divisor}},
-				Rates:    map[string]int64{"audio_seconds": 6_000},
+				Rates:    map[string]int64{"audio_seconds": rate},
 			}
 			store.Routes["nemotron-asr"] = []domain.Route{route}
 			front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
@@ -360,10 +362,10 @@ func TestAnOpenRealtimeSessionIsBilledAsItRuns(t *testing.T) {
 			if open["request_count"] != 0 {
 				t.Errorf("request_count = %d while the session is open, want it counted at the end", open["request_count"])
 			}
-			if divisor == 1 && open["audio_seconds"] < 1 {
+			if rate == 6_000 && open["audio_seconds"] < 1 {
 				t.Errorf("audio_seconds = %d while the session is open, want the second it has run", open["audio_seconds"])
 			}
-			if divisor == 60 && open["audio_seconds"] != 0 {
+			if rate == 6_001 && open["audio_seconds"] != 0 {
 				t.Errorf("audio_seconds = %d billed before a whole minute, want 0", open["audio_seconds"])
 			}
 
@@ -381,7 +383,7 @@ func TestAnOpenRealtimeSessionIsBilledAsItRuns(t *testing.T) {
 			if total["request_count"] != 1 || seconds < least || seconds > most {
 				t.Errorf("request_count = %d, audio_seconds = %d, want 1 and %d to %d", total["request_count"], seconds, least, most)
 			}
-			if want := seconds * 6_000 / divisor; total["cost"] != want || total["p:mp-asr:audio_seconds"] != seconds {
+			if want := seconds * rate / divisor; total["cost"] != want || total["p:mp-asr:audio_seconds"] != seconds {
 				t.Errorf("cost = %d, priced seconds = %d, want %d and %d", total["cost"], total["p:mp-asr:audio_seconds"], want, seconds)
 			}
 		})
