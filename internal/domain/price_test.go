@@ -148,6 +148,20 @@ func TestAPricingCarriesItsTable(t *testing.T) {
 
 // An above-272k counter is charged at its own rate, or at its base counter's when the pricing
 // holds none for it.
+// A step's price has no fraction of a nano-USD, and nothing smaller does.
+func TestExactStep(t *testing.T) {
+	table := CounterTable{{Name: "audio_seconds", Divisor: 60}}
+	for rate, want := range map[int64]int64{3_300_000: 1, 1_000_000: 3, 6_001: 60, 0: 1} {
+		step := table.ExactStep("audio_seconds", map[string]int64{"audio_seconds": rate})
+		if step != want || step*rate%60 != 0 {
+			t.Errorf("rate %d: step = %d, want %d", rate, step, want)
+		}
+	}
+	if step := table.ExactStep("prompt_tokens", nil); step != 1 {
+		t.Errorf("a counter the table does not hold: step = %d, want 1", step)
+	}
+}
+
 func TestRate(t *testing.T) {
 	rates := map[string]int64{
 		"prompt_tokens": 2.5e9, "prompt_tokens_above_272k": 5e9, "cached_tokens": 0.25e9,

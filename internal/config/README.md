@@ -37,6 +37,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
   "max_body_bytes": 33554432,
   "upstream_read_timeout": "600s",
   "realtime_max_duration": "4h",
+  "realtime_bill_every": "10s",
   "upstream_tls_verify": false,
   "upstream_keepalive_timeout": "300s",
   "drain_timeout": "630s",
@@ -77,6 +78,12 @@ never cut.
 before the gateway closes it; `"0s"` lifts the cap. It is read when a session opens, so a change
 applies to the sessions opened after it. See
 [Realtime sessions](../transport/http/middleware/README.md#realtime-sessions).
+
+`realtime_bill_every` is how often an open realtime session is billed for the seconds it has run,
+which is the most a gateway that dies under it leaves unbilled; `"0s"` bills a session only when it
+closes. Each time is one write to the store per open session. Read when a session opens, like the
+cap. An older binary refuses a file carrying this key, so it is written only once this release is
+deployed.
 
 `upstream_keepalive_timeout` is how long an unused upstream connection is kept; the first request
 to a host after it pays a dial and a TLS handshake. An upstream that closes idle connections sooner

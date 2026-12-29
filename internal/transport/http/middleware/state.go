@@ -55,6 +55,8 @@ type State struct {
 	// Outcome is what the proxy learned of the attempt that is serving this request, filled on the
 	// way back out. Blank again before another attempt.
 	Outcome proxy.Outcome
+	// Tick is meter's, handed to every attempt's Outcome: what bills a realtime session as it runs.
+	Tick func()
 	// Denied is the status a stage refused with, for the access log. 0 means the request reached
 	// an upstream.
 	Denied       int

@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,9 +121,9 @@ func TestARealtimeUpgradeReachesTheEngineAndCarriesBytes(t *testing.T) {
 		t.Errorf("echo = %q, want %q", strings.TrimSpace(line), "echo:hello")
 	}
 
-	// Metering is deferred and a hijacked handler does not return until the session ends, so usage
-	// lands at DISCONNECT — an open session is unbilled while it stays open. Nothing waits on such a
-	// handler (httptest.Close included), so poll through Drain, which locks and cannot race.
+	// Metering is deferred and a hijacked handler does not return until the session ends, so the
+	// request is counted at DISCONNECT. Nothing waits on such a handler (httptest.Close included),
+	// so poll through Drain, which locks and cannot race.
 	conn.Close()
 	var drained map[string]map[string]map[string]string
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
@@ -304,6 +306,87 @@ func TestARealtimeSessionMetersAudioSecondsAndCost(t *testing.T) {
 	day := waitDayUsage(t, store)
 	if day["audio_seconds"] == "" || day["audio_seconds"] == "0" || day["p:mp-asr:audio_seconds"] != day["audio_seconds"] || day["cost"] == "" || day["cost"] == "0" {
 		t.Errorf("unexpected usage: %v", day)
+	}
+}
+
+// drainedSoFar sets aside what the key holds now and adds up everything set aside so far.
+func drainedSoFar(t *testing.T, store *memory.Store, id string) map[string]int64 {
+	t.Helper()
+	snapshot, err := store.Repositories().Usage.Drain(context.Background(), id, nil)
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	total := map[string]int64{}
+	for _, drain := range snapshot {
+		for field, value := range drain["abc123"][domain.DayOf(time.Now())] {
+			n, _ := strconv.ParseInt(value, 10, 64)
+			total[field] += n
+		}
+	}
+	return total
+}
+
+// A session is billed as it runs, so a gateway that dies under one has charged all but its last
+// tick. A part is only seconds whose price is a whole nano-USD — every one at 6000 a minute, none
+// short of a minute at 6001 — the request is counted once, at the end, and the parts add up to
+// what one record would have held.
+func TestAnOpenRealtimeSessionIsBilledAsItRuns(t *testing.T) {
+	const divisor = 60
+	for name, rate := range map[string]int64{"a rate every second prices exactly": 6_000, "a rate only a minute does": 6_001} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := realtimeStore(t, holdEngine(t, nil).URL, "transcription")
+			route := store.Routes["nemotron-asr"][0]
+			route.Pricing = &domain.Pricing{
+				ID:       "mp-asr",
+				Counters: domain.CounterTable{{Name: "request_count", Divisor: 1}, {Name: "audio_seconds", Divisor: divisor}},
+				Rates:    map[string]int64{"audio_seconds": rate},
+			}
+			store.Routes["nemotron-asr"] = []domain.Route{route}
+			front := httptest.NewServer(buildHandler(t, store, config.Config{}, 0, func(s *Services) {
+				s.Proxy.Reconfigure(proxy.Options{RealtimeTick: 50 * time.Millisecond})
+			}))
+			t.Cleanup(front.Close)
+
+			// The gateway's clock on the session starts after `before` and before `opened`.
+			before := time.Now()
+			resp, _, conn := upgrade(t, front, "/openai/v1/realtime?model=nemotron-asr")
+			defer conn.Close()
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("status = %d, want 101", resp.StatusCode)
+			}
+			opened := time.Now()
+
+			time.Sleep(1200 * time.Millisecond)
+			open := drainedSoFar(t, store, "open")
+			if open["request_count"] != 0 {
+				t.Errorf("request_count = %d while the session is open, want it counted at the end", open["request_count"])
+			}
+			if rate == 6_000 && open["audio_seconds"] < 1 {
+				t.Errorf("audio_seconds = %d while the session is open, want the second it has run", open["audio_seconds"])
+			}
+			if rate == 6_001 && open["audio_seconds"] != 0 {
+				t.Errorf("audio_seconds = %d billed before a whole minute, want 0", open["audio_seconds"])
+			}
+
+			least := int64(math.Ceil(time.Since(opened).Seconds()))
+			conn.Close()
+			var total map[string]int64
+			for n, deadline := 0, time.Now().Add(3*time.Second); time.Now().Before(deadline); n++ {
+				if total = drainedSoFar(t, store, "closed"+strconv.Itoa(n)); total["request_count"] > 0 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			most := int64(math.Ceil(time.Since(before).Seconds()))
+			seconds := total["audio_seconds"]
+			if total["request_count"] != 1 || seconds < least || seconds > most {
+				t.Errorf("request_count = %d, audio_seconds = %d, want 1 and %d to %d", total["request_count"], seconds, least, most)
+			}
+			if want := seconds * rate / divisor; total["cost"] != want || total["p:mp-asr:audio_seconds"] != seconds {
+				t.Errorf("cost = %d, priced seconds = %d, want %d and %d", total["cost"], total["p:mp-asr:audio_seconds"], want, seconds)
+			}
+		})
 	}
 }
 

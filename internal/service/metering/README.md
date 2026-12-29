@@ -94,7 +94,8 @@ on a chat, `input_token_details.audio_tokens` on a token-shaped transcription â€
 cache left. `completion_audio_tokens` is the audio part of the completion,
 `completion_tokens_details.audio_tokens`, capped at the completion. `audio_seconds` is recorded for
 duration-shaped transcriptions (`{"type":"duration","seconds":N}` or top-level `duration` on
-`verbose_json`) and for hijacked realtime sessions (`101`, connected wall-clock seconds rounded up).
+`verbose_json`) and for hijacked realtime sessions (`101`, connected wall-clock seconds rounded up,
+accrued in parts while the session is open: `Report.Part`).
 It is priced whenever the pushed `pricing.counters` table includes an `audio_seconds` row (e.g.
 `divisor: 60` for per-minute rates), and stays display-only otherwise. Cache buckets
 that exceed the prompt cannot be credited: the whole prompt bills as plain, logged once per model.

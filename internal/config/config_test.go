@@ -317,6 +317,7 @@ func sameResolved(a, b Resolved) bool {
 		a.MaxBodyBytes == b.MaxBodyBytes &&
 		a.UpstreamReadTimeout == b.UpstreamReadTimeout &&
 		a.RealtimeMaxDuration == b.RealtimeMaxDuration &&
+		a.RealtimeBillEvery == b.RealtimeBillEvery &&
 		a.UpstreamTLSVerify == b.UpstreamTLSVerify &&
 		a.UpstreamKeepaliveTimeout == b.UpstreamKeepaliveTimeout &&
 		a.Maintenance == b.Maintenance &&

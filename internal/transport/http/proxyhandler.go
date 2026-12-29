@@ -30,6 +30,7 @@ func (s *Server) proxyHandler() http.Handler {
 		// type reads what its answer says of the hop and puts right what it writes differently.
 		route := state.Decision.Route
 		state.Attempts++
+		state.Outcome.Tick = state.Tick
 		s.proxy.Forward(w, r, target, route.IsProvider(), route.OutlivesClient(), vendor.Of(route),
 			proxy.ModelSwap{Upstream: route.UpstreamModel, Client: state.ServingModel()}, &state.Outcome)
 	})

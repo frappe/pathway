@@ -26,8 +26,8 @@ func (p *Proxy) realtimeMaxDuration() time.Duration {
 
 func (p *Proxy) RealtimeWG() *sync.WaitGroup { return &p.rtWG }
 
-func (p *Proxy) trackRealtime(upstream io.ReadWriteCloser, cut context.CancelCauseFunc) *realtimeSession {
-	session := &realtimeSession{ReadWriteCloser: upstream, takeWithin: p.readTimeout()}
+func (p *Proxy) trackRealtime(upstream io.ReadWriteCloser, cut context.CancelCauseFunc, tick func()) *realtimeSession {
+	session := &realtimeSession{ReadWriteCloser: upstream, takeWithin: p.readTimeout(), done: make(chan struct{})}
 	// Started by each read that brings bytes, stopped by the next: see Read. The reason and the
 	// cut are both set before anything closes, since the first close lets the hop read them.
 	session.taking = time.AfterFunc(session.takeWithin, func() {
@@ -56,7 +56,29 @@ func (p *Proxy) trackRealtime(upstream io.ReadWriteCloser, cut context.CancelCau
 		}
 		session.mu.Unlock()
 	}
+	if tick != nil {
+		p.mu.RLock()
+		interval := p.opts.RealtimeTick
+		p.mu.RUnlock()
+		if interval > 0 {
+			go session.every(interval, tick)
+		}
+	}
 	return session
+}
+
+// every calls tick at each interval the session is still open.
+func (s *realtimeSession) every(interval time.Duration, tick func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			tick()
+		}
+	}
 }
 
 // CloseRealtime ends every open session and waits for each to be metered. Run once the servers
@@ -84,6 +106,7 @@ type realtimeSession struct {
 	// taking runs while the client has bytes to take, for takeWithin at most.
 	taking     *time.Timer
 	takeWithin time.Duration
+	done       chan struct{} // closed with the session
 
 	mu      sync.Mutex
 	timer   *time.Timer
@@ -155,6 +178,7 @@ func (s *realtimeSession) Close() error {
 		return nil
 	}
 	s.closed = true
+	close(s.done)
 	s.taking.Stop()
 	if s.timer != nil {
 		s.timer.Stop()

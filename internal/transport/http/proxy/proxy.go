@@ -62,6 +62,9 @@ type Outcome struct {
 	// when the target could not even be parsed.
 	Hop        *Hop
 	UpgradedAt time.Time
+	// Tick, the caller's to set, is called every Options.RealtimeTick a realtime session stays open;
+	// never when that is 0.
+	Tick func()
 }
 
 // StatusClientClosed is what the access line shows for a client that left before it was answered.
@@ -83,6 +86,7 @@ type Options struct {
 	// A client that takes none of that body is given the same wait before the upstream is let go.
 	ReadTimeout         time.Duration
 	RealtimeMaxDuration time.Duration
+	RealtimeTick        time.Duration
 	DialTimeout         time.Duration
 	// KeepaliveTimeout is how long an unused upstream connection stays in the pool.
 	KeepaliveTimeout time.Duration
@@ -254,7 +258,7 @@ func (p *Proxy) Forward(w http.ResponseWriter, r *http.Request, target string, e
 				outcome.UpgradedAt = time.Now()
 				// Anything else is no upgrade ReverseProxy will go through with.
 				if upstreamSide, ok := resp.Body.(io.ReadWriteCloser); ok {
-					session = p.trackRealtime(upstreamSide, cancel)
+					session = p.trackRealtime(upstreamSide, cancel, outcome.Tick)
 					resp.Body = session
 				}
 				return nil

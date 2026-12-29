@@ -36,6 +36,21 @@ func (t CounterTable) row(name string) (Counter, bool) {
 	return Counter{}, false
 }
 
+// ExactStep is the least amount of counter whose price is a whole nano-USD, as is every multiple
+// of it: the divisor over what it shares with the rate. 1 for a counter that costs nothing.
+func (t CounterTable) ExactStep(counter string, rates map[string]int64) int64 {
+	row, _ := t.row(counter)
+	rate := t.Rate(counter, rates)
+	if row.Divisor <= 0 || rate <= 0 {
+		return 1
+	}
+	shared := row.Divisor
+	for rest := rate; rest != 0; {
+		shared, rest = rest, shared%rest
+	}
+	return row.Divisor / shared
+}
+
 // Variant is the derived counter root is counted under for a request of this prompt size: the
 // one with the highest threshold strictly below the prompt, or "" when none applies.
 func (t CounterTable) Variant(root string, prompt int64) string {
