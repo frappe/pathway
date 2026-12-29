@@ -1,5 +1,5 @@
-// Package observability sets up the loggers this process writes: diagnostics, the durable
-// per-request record, opted-in payloads, and what each store patch did.
+// Package observability sets up the two loggers this process writes: diagnostics, and the durable
+// per-request record.
 package observability
 
 import (
@@ -22,9 +22,6 @@ type Loggers struct {
 	// above it has no stdout fallback: nil when no path is configured, and the stage that would
 	// write it stays off. Content must never land somewhere retention was not decided for.
 	Payload *slog.Logger
-	// Patch is one line as a store patch starts and one as it ends: a record as Access is, in its
-	// own file so a run months back is not lost among requests. Blank path: the process log.
-	Patch *slog.Logger
 }
 
 type Options struct {
@@ -40,11 +37,8 @@ type Options struct {
 	// PayloadLogPath is the file opted-in users' prompts and outputs go to. Blank disables
 	// payload logging for the whole box, whatever the pushed per-user flags say.
 	PayloadLogPath string
-	// PatchLogPath is the file the store patches' lines go to. Blank sends them to stdout alongside
-	// the diagnostics.
-	PatchLogPath string
-	// Version is said on every access and patch line: which build wrote it is not otherwise in the
-	// shipped logs.
+	// Version is said on every access line: which build served it is not otherwise in the shipped
+	// logs.
 	Version string
 }
 
@@ -75,7 +69,7 @@ func New(opts Options) (Loggers, func(), error) {
 	}
 	process := slog.New(fanout{handlers: handlers})
 
-	loggers := Loggers{Process: process, Access: process, Patch: process}
+	loggers := Loggers{Process: process, Access: process}
 	if opts.AccessLogPath != "" {
 		file, err := openLog(opts.AccessLogPath)
 		if err != nil {
@@ -95,17 +89,7 @@ func New(opts Options) (Loggers, func(), error) {
 		open = append(open, file)
 		loggers.Payload = slog.New(slog.NewJSONHandler(file, handlerOptions(slog.LevelInfo)))
 	}
-	if opts.PatchLogPath != "" {
-		file, err := openLog(opts.PatchLogPath)
-		if err != nil {
-			closeAll()
-			return Loggers{}, func() {}, err
-		}
-		open = append(open, file)
-		loggers.Patch = slog.New(slog.NewJSONHandler(file, handlerOptions(slog.LevelInfo)))
-	}
 	loggers.Access = loggers.Access.With("version", opts.Version)
-	loggers.Patch = loggers.Patch.With("version", opts.Version)
 	return loggers, closeAll, nil
 }
 
@@ -186,5 +170,5 @@ func (w *reopener) Close() error {
 // Discard is for tests, which want neither file.
 func Discard() Loggers {
 	quiet := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	return Loggers{Process: quiet, Access: quiet, Patch: quiet}
+	return Loggers{Process: quiet, Access: quiet}
 }

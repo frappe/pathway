@@ -54,7 +54,6 @@ func run() error {
 		AccessLogPath:  cfg.AccessLogPath,
 		ErrorLogPath:   cfg.ErrorLogPath,
 		PayloadLogPath: cfg.PayloadLogPath,
-		PatchLogPath:   cfg.PatchLogPath,
 		Version:        version,
 	})
 	if err != nil {
@@ -123,7 +122,6 @@ func run() error {
 		Drain:          lifecycle,
 		Access:         log.Access,
 		Payload:        log.Payload,
-		Patch:          log.Patch,
 		MaxBodyBytes:   func() int64 { return live.Get().MaxBodyBytes },
 		Maintenance:    func() bool { return live.Get().Maintenance },
 		UsageRetention: func() time.Duration { return live.Get().UsageRetention },

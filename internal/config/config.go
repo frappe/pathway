@@ -50,7 +50,6 @@ type Config struct {
 	AccessLogPath  string
 	ErrorLogPath   string
 	PayloadLogPath string
-	PatchLogPath   string
 	PIDFile        string
 }
 
@@ -86,7 +85,6 @@ func Load() (Config, error) {
 		AccessLogPath:  strings.TrimSpace(os.Getenv("GROVE_ACCESS_LOG")),
 		ErrorLogPath:   strings.TrimSpace(os.Getenv("GROVE_ERROR_LOG")),
 		PayloadLogPath: strings.TrimSpace(os.Getenv("GROVE_PAYLOAD_LOG")),
-		PatchLogPath:   strings.TrimSpace(os.Getenv("GROVE_PATCH_LOG")),
 		PIDFile:        strings.TrimSpace(os.Getenv("GROVE_PID_FILE")),
 	}
 

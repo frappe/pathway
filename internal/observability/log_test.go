@@ -97,37 +97,3 @@ func TestNoErrorLogPathWritesNoFile(t *testing.T) {
 		t.Errorf("wrote %d files with no paths configured", len(entries))
 	}
 }
-
-// A store patch's lines are a record in their own file, at Info whatever the process level, and
-// say which build wrote them. With no path they go where the diagnostics go.
-func TestThePatchLogIsItsOwnFileAndNamesTheBuild(t *testing.T) {
-	patchLog := filepath.Join(t.TempDir(), "patch.log")
-	level := new(slog.LevelVar)
-	level.Set(slog.LevelError)
-	logs, closeAll, err := New(Options{Level: level, PatchLogPath: patchLog, Version: "v0.0.9"})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	logs.Patch.Info("patch ran", "patch", "carry_spend")
-	logs.Process.Error("not a patch line")
-	closeAll()
-
-	body := read(t, patchLog)
-	for _, want := range []string{`"msg":"patch ran"`, `"patch":"carry_spend"`, `"version":"v0.0.9"`, `"level":"info"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("patch.log is missing %s: %s", want, body)
-		}
-	}
-	if strings.Contains(body, "not a patch line") {
-		t.Errorf("patch.log picked up a process line: %s", body)
-	}
-
-	plain, closePlain, err := New(Options{})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer closePlain()
-	if plain.Patch == nil {
-		t.Fatal("no patch log path left the patch logger nil, want the process log")
-	}
-}
