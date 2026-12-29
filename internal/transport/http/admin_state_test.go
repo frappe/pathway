@@ -259,6 +259,25 @@ func TestATeamsSectionLandsAndReadsBack(t *testing.T) {
 	}
 }
 
+// A team's secrets policy lands with its record. One this binary does not know is refused whole:
+// read as blank it would forward the prompts of a team that asked for something stricter.
+func TestATeamsSecretsPolicyLandsAndAnUnknownOneIsRefused(t *testing.T) {
+	store := memory.New()
+	handler := adminFixture(t, store)
+	push := func(policy string) *httptest.ResponseRecorder {
+		return adminCall(t, handler, http.MethodPost, "/grove-admin/state", fmt.Sprintf(`{
+			"teams": {"buckets": {"%s": {"hash": "%s", "records": [{"team": "T-1", "secrets": "%s"}]}}}}`,
+			domain.BucketOf("T-1"), policy, policy))
+	}
+
+	if w := push("redact"); w.Code != http.StatusOK || store.Teams["T-1"].Secrets != domain.SecretsRedact {
+		t.Fatalf("status = %d, team = %+v", w.Code, store.Teams["T-1"])
+	}
+	if w := push("block"); w.Code != http.StatusBadRequest || store.Teams["T-1"].Secrets != domain.SecretsRedact {
+		t.Fatalf("an unknown policy: status = %d, body = %s, team = %+v", w.Code, w.Body, store.Teams["T-1"])
+	}
+}
+
 // A model is one kind: a table mixing a vendor row with one of ours has no router to go to, on
 // either push, and nothing of it is written.
 func TestAMixedRouteTableIsRefused(t *testing.T) {

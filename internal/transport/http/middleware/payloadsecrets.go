@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -101,13 +102,26 @@ func mayHoldSecret(body []byte) bool {
 // redactSecrets replaces every secret in one piece of text with [SECRET:<label>], in the list's
 // order, so a specific format claims its text before a general one sees it.
 func redactSecrets(s string) (string, bool) {
-	changed := false
-	for _, format := range secretFormats {
+	s, labels := redactFormats(s, secretFormats)
+	return s, len(labels) > 0
+}
+
+// redactFormats is redactSecrets over the formats given, and names each one it replaced.
+func redactFormats(s string, formats []secretFormat) (string, []string) {
+	var labels []string
+	for _, format := range formats {
 		if !format.possible(s) || !format.re.MatchString(s) {
 			continue
 		}
 		s = format.re.ReplaceAllLiteralString(s, "[SECRET:"+format.label+"]")
-		changed = true
+		labels = append(labels, format.label)
 	}
-	return s, changed
+	return s, labels
 }
+
+// wireFormats is what the secrets stage replaces in a request on its way up: every format but the
+// Ethereum key, whose shape is every transaction hash too. A log line can carry that false match;
+// a prompt about a transaction cannot.
+var wireFormats = slices.DeleteFunc(slices.Clone(secretFormats), func(format secretFormat) bool {
+	return format.label == "ethereum-private-key"
+})

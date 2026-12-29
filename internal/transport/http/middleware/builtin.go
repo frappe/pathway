@@ -119,6 +119,9 @@ func newAccessLog(deps Deps) (Middleware, error) {
 				}
 				attrs = append(attrs, counts(state, r)...)
 				attrs = append(attrs, timing(state, state.Started, recorder.firstByte)...)
+				if len(state.Redacted) > 0 {
+					attrs = append(attrs, slog.String("redacted", strings.Join(state.Redacted, ",")))
+				}
 				if len(state.Meta) > 0 {
 					attrs = append(attrs, metaGroup(state.Meta))
 				}

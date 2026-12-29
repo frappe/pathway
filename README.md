@@ -283,7 +283,7 @@ It is not architecture for its own sake — it bought three specific things:
 client
   │ TLS, HTTP/2
   ▼
-recover → accesslog → drain → auth → quota → body → modelaccess → payloadlog → route → meter → fallback → retry → transform → upstreamauth
+recover → accesslog → drain → auth → quota → body → modelaccess → payloadlog → secrets → route → meter → fallback → retry → transform → upstreamauth
   │
   ▼
 proxy ──► engine (or ingress ──► engine)

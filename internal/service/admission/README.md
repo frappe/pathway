@@ -6,7 +6,7 @@ groups' grants are unioned into one before the gates run, so every gate reads on
 
 **The key is the policy; the team is the verdict.** Everything that is the key's — models,
 geography, its own rate limits, and the cap it spends against — sits on the key. What is the
-team's — `limited` (its balance is spent), `log_payloads`, and the rate limits a key with none of its own runs under — sits on `team:<Central
+team's — `limited` (its balance is spent), `log_payloads`, `secrets` (what is done with a secret in a prompt), and the rate limits a key with none of its own runs under — sits on `team:<Central
 Team>`, one record however many keys the team holds, so suspending a team is one write. The cap and
 its counter stay on the key: a key lives on one geography's store, that store holds the key's whole
 cap and counts all its spend, so the gate is exact however many other keys the team holds

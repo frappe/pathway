@@ -53,6 +53,9 @@ type KeyRecord struct {
 	CapMessage string
 	// AllowedIPs is where the key may be used from, off the team's record (Under); none = anywhere.
 	AllowedIPs []netip.Prefix
+	// Secrets is what the team asked done with a secret in a prompt, off its record (Under):
+	// SecretsRedact, or blank to forward the prompt as sent.
+	Secrets string
 }
 
 // GroupRecord is what a Model Group grants everyone in it, stored under model_group:<name>. A group
@@ -71,6 +74,7 @@ type TeamRecord struct {
 	KeyLimits   []Limit        // its per-key rows: counted under each of its keys on its own
 	CapMessage  string         // what the 402 says once one of its keys' caps is spent; blank = the default
 	AllowedIPs  []netip.Prefix // where its keys may be used from; none = anywhere
+	Secrets     string         // what is done with a secret in a prompt: SecretsRedact, or blank = forwarded
 }
 
 // Under is the key's policy with its team's applied: the team's verdicts, flags, cap message,
@@ -79,7 +83,7 @@ type TeamRecord struct {
 // writes them there. The team's per-key rows are the key's own where it has none.
 func (k KeyRecord) Under(team TeamRecord) KeyRecord {
 	k.Limited, k.LogPayloads, k.CapMessage = team.Limited, team.LogPayloads, team.CapMessage
-	k.AllowedIPs = team.AllowedIPs
+	k.AllowedIPs, k.Secrets = team.AllowedIPs, team.Secrets
 	if len(k.Limits) == 0 {
 		k.Limits = team.Limits
 	}
@@ -88,6 +92,22 @@ func (k KeyRecord) Under(team TeamRecord) KeyRecord {
 	}
 	return k
 }
+
+// SecretsRedact is a team's policy that a secret in a prompt is replaced before the request goes on.
+const SecretsRedact = "redact"
+
+// ParseSecrets reads the policy a push carries. One this binary does not know is an error, never
+// read as blank: that would forward the prompts of a team that asked for something stricter.
+func ParseSecrets(policy string) (string, error) {
+	if policy != "" && policy != SecretsRedact {
+		return "", fmt.Errorf("secrets %q: want %q or blank", policy, SecretsRedact)
+	}
+	return policy, nil
+}
+
+// RedactsSecrets reports whether the key's prompts have their secrets replaced. Any policy does
+// it: one a newer binary stored and this one cannot name still asked for no less.
+func (k KeyRecord) RedactsSecrets() bool { return k.Secrets != "" }
 
 // Exhausted reports whether the key has run out: the control plane's verdict on its team, or this
 // box's own view of the key's cap for the month.

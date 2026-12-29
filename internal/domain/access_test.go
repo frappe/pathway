@@ -189,13 +189,13 @@ func TestUnderTakesTheTeamsVerdicts(t *testing.T) {
 		Status: "active", Limited: true, LogPayloads: false, CapMessage: "stale", Budget: 1000, BudgetWindow: WindowTotal,
 	}
 	team := TeamRecord{
-		Limited: false, LogPayloads: true, CapMessage: "trial over",
+		Limited: false, LogPayloads: true, CapMessage: "trial over", Secrets: SecretsRedact,
 		Limits:    []Limit{{Metric: "requests", Window: "1m", Value: 5}},
 		KeyLimits: []Limit{{Metric: "requests", Window: "1m", Value: 3}},
 	}
 
 	got := stale.Under(team)
-	if got.Limited || !got.LogPayloads || got.CapMessage != "trial over" {
+	if got.Limited || !got.LogPayloads || got.CapMessage != "trial over" || !got.RedactsSecrets() {
 		t.Errorf("under team = %+v, want the team's flags and message over the key's", got)
 	}
 	if got.Budget != 1000 || got.BudgetWindow != WindowTotal {

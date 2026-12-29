@@ -96,10 +96,11 @@ func Registered() []string {
 // whatever the key, meter directly below route because route claims a slot that must come back,
 // fallback and retry below meter (one bill however many attempts) but above transform and
 // upstreamauth (each attempt rewrites the body and the credential), and fallback above retry (a
-// model's keys are all tried before the next model is).
+// model's keys are all tried before the next model is). secrets sits below payloadlog, which
+// records what the client sent, and above route, so every attempt forwards what it left.
 var GatewayChain = []string{
 	"recover", "accesslog", "drain",
-	"auth", "quota", "body", "modelaccess", "payloadlog",
+	"auth", "quota", "body", "modelaccess", "payloadlog", "secrets",
 	"route", "meter", "fallback", "retry", "transform", "upstreamauth",
 }
 

@@ -13,6 +13,7 @@ the order is `GatewayChain` in `middleware.go`.
 | `body` | bounded read + JSON decode, or a streaming form parse; `model` and the session hint come out here. Not a JSON object, or no `model` in it (or in the form, or an upgrade's query) → 400; over `max_body_bytes` → 413; not all here within 60s → 408 |
 | `modelaccess` | `CanUse` → 403; the `concurrent_sessions` rows, counting this request among what is open → 429; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the body's `fallbacks` first when it names any |
 | `payloadlog` | the prompt as the client sent it and the output as it received it, one line per request to `GROVE_PAYLOAD_LOG`. Runs only when that file is set **and** the key's `log_payloads` is on. See [The payload log](#the-payload-log) |
+| `secrets` | for a team whose `secrets` is `redact`: every API key, token and private key in the prompt becomes `[SECRET:<format>]` before the request goes anywhere. A body it cannot read → 400. See [Secrets in a prompt](#secrets-in-a-prompt) |
 | `route` | surface / sticky / region / capacity / least-in-flight, waiting up to `capacity_wait` for room; claims an in-flight slot, except on a vendor row |
 | `meter` | **deferred** release + usage record — runs on disconnect, panic and dead upstream alike |
 | `fallback` | runs the stages below again on the next model in the body's `fallbacks` when the one serving cannot (`domain.MovesModel`: a 5xx, a timeout, a retired model, or a key failure `retry` could not rotate away). See [Fallback models](../../../service/routing/README.md#fallback-models) |
@@ -185,6 +186,53 @@ What is kept:
 A text response is held in memory until its line is written; a long stream for an opted-in user
 costs its size.
 
+## Secrets in a prompt
+
+The payload log keeps secrets out of what we store. `secrets` keeps them out of what we send: for
+a team whose `secrets` is `redact` (pushed on `team:<Grove Team>`, off by default), a key in the
+prompt is replaced with `[SECRET:<format>]` before the request is routed, so no upstream, ours or
+a vendor's, receives it. Same formats and placeholder as the log (`payloadsecrets.go`), less one:
+`0x` and 64 hex is an Ethereum key and every transaction hash, and a prompt about a transaction
+must arrive whole.
+
+A wrong match in a log line harms nothing; in a request it breaks it. Anthropic refuses a
+conversation whose thinking block was edited, an encrypted reasoning blob can hold a run shaped
+like a key by chance, and a presigned image URL carries the access key id the vendor fetches it
+with. So this stage opens only what the model reads as text (`prompttext.go`):
+
+- Of the body, the fields `messages`, `input`, `system`, `instructions` and `prompt`. Tool
+  definitions, `metadata` and every setting are never opened.
+- Inside those, a string under `content`, `text`, `output`, `input` or `arguments`, or an item of
+  a list under one of them, and every string inside an object under `input` or `arguments` (a
+  tool call's arguments).
+- Outside a tool call's arguments, never a `thinking` block's text or `signature`,
+  `encrypted_content`, a reasoning `summary`, `data` (media, a document), a `url`, an id or a
+  name.
+
+Only a string that held a secret is rewritten, in place: the rest of the field is the client's
+bytes, so a tool call's arguments keep their order and a number its spelling. A string with an
+escape in it is decoded to be read and spelt again if it changed. When anything was replaced the
+body's top-level fields are encoded again, as after any transform.
+
+The caller is told in `X-Grove-Redacted: github-token, stripe-secret-key`, and the access line
+carries the same as `redacted`. The secret itself is written nowhere. The payload log still
+records the body as the client sent it, under its own wider redaction.
+
+What to know before switching a team on:
+
+- **The model reads the placeholder and may write it back.** An agent that read `.env` through a
+  tool now knows `[SECRET:github-token]`; a command it writes with that fails. Nothing puts the
+  key back in the answer.
+- **It runs once, above `route`.** A retry and a fallback are sent what it left (`State.Forward`),
+  never the client's own body.
+- **It fails closed.** A body the walk cannot read is a 400, `request body could not be checked
+  for secrets`, not a prompt forwarded unchecked.
+- **What still goes up:** an upload and a realtime session (no JSON body), the model's own output,
+  text outside the fields above, a password or any key without a known prefix, a key split across
+  two strings.
+- **Cost:** 11 to 15 ms a megabyte of body before the dial, 1 to 2 ms for a 100 KB request
+  (2026-12-30, one laptop core).
+
 ## Correlation
 
 Every request — admitted or refused, a health probe, a scrape, an admin call — gets a `uuid v7`
@@ -245,7 +293,8 @@ chunked), what the payload line calls `prompt_bytes`. `stream` is whether that b
 streamed answer. `tokens` is what the upstream reported, `prompt`, `completion` and `cached`: the
 counts as read off its usage line, not the usage record's, which adds the passes a vendor bills
 apart and lands each count under the pricing's counter. A stream cut before its usage line has no
-`tokens`. `user_agent` is the client's own, `-` when it sent none, and `version` is the build that
+`tokens`. `redacted` is each secret format the `secrets` stage replaced in the prompt, comma
+separated, absent when it replaced none. `user_agent` is the client's own, `-` when it sent none, and `version` is the build that
 served the request.
 
 Where the time went is on the line as three groups, in milliseconds, none of which reaches the
