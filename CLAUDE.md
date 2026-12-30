@@ -12,7 +12,7 @@ Four rings under `internal/`, and imports only point inward:
 
 ```
 transport/http   net/http, TLS, the middleware chain, the proxy
-service          admission, routing, metering, catalog, transform, vendor, provisioning
+service          admission, routing, metering, catalog, transform, guardrail, vendor, provisioning
 domain           the rules as pure functions: stdlib only, no I/O
 repository       storage interfaces; redis/ and memory/ implement them
 cmd/pathway      the only package that knows all four exist
@@ -24,6 +24,7 @@ cmd/pathway      the only package that knows all four exist
 - Extend through a seam, not a handler edit:
   - needs the request or response, or may refuse: a **middleware** (one file, one `Register`, a name in the chain)
   - rewrites the request body: a **transform** (one file, one `Register`, a name in the list)
+  - checks a prompt for a team that asked: a **guardrail** (one file in `service/guardrail/`, one call in `Apply`)
   - changes where data lives: a **repository implementation** (one folder, one line in `main.go`)
   - changes what the store already holds: a **patch** (one file in `repository/redis/patches/`, one line in its list)
   - an upstream differs: a method on that vendor's type in `service/vendor/`

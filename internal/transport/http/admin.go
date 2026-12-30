@@ -104,9 +104,12 @@ type adminTeam struct {
 	CapMessage string `json:"cap_message"`
 	// AllowedIPs is where its keys may be used from, a comma list of CIDR ranges; "" = anywhere.
 	AllowedIPs string `json:"allowed_ips"`
+	// Secrets is what is done with a secret in a prompt of its keys: "redact", or "" = forwarded.
+	Secrets string `json:"secrets"`
 }
 
-// upsert refuses a limit or an address range this binary cannot read, as adminKey.upsert does.
+// upsert refuses a limit, an address range or a secrets policy this binary cannot read, as
+// adminKey.upsert does.
 func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseLimits(t.Limits); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
@@ -117,9 +120,12 @@ func (t adminTeam) upsert() (repository.TeamUpsert, error) {
 	if _, err := domain.ParseAllowedIPs(t.AllowedIPs); err != nil {
 		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
 	}
+	if _, err := domain.ParseSecrets(t.Secrets); err != nil {
+		return repository.TeamUpsert{}, fmt.Errorf("team %s: %w", t.Team, err)
+	}
 	return repository.TeamUpsert{
 		Team: t.Team, Limited: t.Limited, LogPayloads: t.LogPayloads, Limits: t.Limits,
-		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage, AllowedIPs: t.AllowedIPs,
+		KeyLimits: t.KeyLimits, CapMessage: t.CapMessage, AllowedIPs: t.AllowedIPs, Secrets: t.Secrets,
 	}, nil
 }
 

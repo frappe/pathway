@@ -35,6 +35,7 @@ key:<sha256(secret)>       status  team  prefix  group (comma list)  allow  deny
                            key_limits  cap_message
 spend:<key prefix>         spent:<YYYY-MM>  spent:total
 team:<Grove Team>          limited  log_payloads  limits  key_limits  cap_message  allowed_ips
+                           secrets
 model_group:<Model Group>  models
 usage:<key prefix>:<day>   request_count  prompt_tokens  completion_tokens  total_tokens  cached_tokens
                            cache_write_tokens  cache_write_1h_tokens  audio_tokens  completion_audio_tokens
@@ -57,7 +58,9 @@ model together (no row names a model);
 the key still carries any. The same four fields on the key
 record are what a control plane from before teams wrote: `limited`, `log_payloads` and
 `cap_message` are read only while the store holds no team record, `limits` only while the key
-still carries any. `budget_window` stays the key's: it names which `spent:` field its cap reads,
+still carries any. `secrets` is the team's only, `redact` or blank: what the
+[secrets guardrail](../../service/guardrail/README.md#secrets-in-a-prompt) does with a key in
+a prompt; a push naming any other value is refused. `budget_window` stays the key's: it names which `spent:` field its cap reads,
 and the accrual, the adjustment and the spend read all take it off the key's record.
 
 `allowed_ips` on the team is a comma list of CIDR ranges its keys may be used from, matched against

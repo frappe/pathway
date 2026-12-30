@@ -22,6 +22,7 @@ What a client sees on an answer:
 | `X-Request-Id` | the gateway's | every answer, and the hop, under the one name. Anthropic's SDK reads `Request-Id`, which is not answered |
 | `X-Grove-Fallback` | the gateway's | only when a fallback model served: that model's key |
 | `X-Grove-Changed` | the gateway's | only when the gateway changed what the model does for the vendor that answered: `reasoning_effort=none`, `thinking=disabled`, a dropped field as `temperature=default` or `service_tier=default`, or one the provider row set over the caller's as `inference_geo=us`, comma-separated, each field once with the value the upstream got (see [vendor_quirks.md](../../service/vendor/vendor_quirks.md)) |
+| `X-Grove-Redacted` | the gateway's | only when the team asked for secrets to be replaced and the prompt held one: each format replaced, `github-token, stripe-secret-key` |
 | `Retry-After` | the gateway's on its own 429 and 503, else the upstream's, relayed | when either says when to come back |
 | `Content-Type`, `Content-Length`, `Content-Encoding`, `Content-Disposition`, `Cache-Control` | the upstream's, relayed | as it sent them |
 | `Upgrade`, `Connection`, `Sec-WebSocket-*` | the upstream's, relayed | an upgrade's handshake |
@@ -44,6 +45,7 @@ Every `X-Grove-*` header, and who it is between:
 | `X-Grove-Metadata` | client → gateway | the caller's own tags for the access line (see [Correlation](middleware/README.md#correlation)). Taken off before the hop |
 | `X-Grove-Fallback` | gateway → client | the fallback that served |
 | `X-Grove-Changed` | gateway → client | what the gateway changed in the request that alters what the model does, as `field=value` |
+| `X-Grove-Redacted` | gateway → client | the secret formats replaced in the prompt before it went upstream (see [Secrets in a prompt](../../service/guardrail/README.md#secrets-in-a-prompt)) |
 | `X-Grove-Model`, `X-Grove-Session-Key` | gateway → ingress | the model to pick a replica of, and the session to keep on it. Taken off a request to anything that is not an ingress |
 | `X-Grove-Engine` | ingress → gateway | the replica that served: how usage reaches a placement the gateway never picked. Read here, not relayed to the client |
 | `X-Grove-Reason` | ingress → gateway | why the ingress refused; `no-replica` keeps that 503 from counting against it. Read here, not relayed |

@@ -13,6 +13,7 @@ the order is `GatewayChain` in `middleware.go`.
 | `body` | bounded read + JSON decode, or a streaming form parse; `model` and the session hint come out here. Not a JSON object, or no `model` in it (or in the form, or an upgrade's query) → 400; over `max_body_bytes` → 413; not all here within 60s → 408 |
 | `modelaccess` | `CanUse` → 403; the `concurrent_sessions` rows, counting this request among what is open → 429; then the rate limits on the model → 429 + `Retry-After`, held for `route` to ask the body's `fallbacks` first when it names any |
 | `payloadlog` | the prompt as the client sent it and the output as it received it, one line per request to `GROVE_PAYLOAD_LOG`. Runs only when that file is set **and** the key's `log_payloads` is on. See [The payload log](#the-payload-log) |
+| `guardrail` | the guardrails the caller's team switched on, once per request ([service/guardrail](../../../service/guardrail/README.md)). Today one: a team whose `secrets` is `redact` has every API key, token and private key in the prompt replaced with `[SECRET:<format>]` before the request goes anywhere. A body one cannot check → 400. What it left is what every attempt is sent (`State.Forward`), and the caller is told in `X-Grove-Redacted` |
 | `route` | surface / sticky / region / capacity / least-in-flight, waiting up to `capacity_wait` for room; claims an in-flight slot, except on a vendor row |
 | `meter` | **deferred** release + usage record — runs on disconnect, panic and dead upstream alike |
 | `fallback` | runs the stages below again on the next model in the body's `fallbacks` when the one serving cannot (`domain.MovesModel`: a 5xx, a timeout, a retired model, or a key failure `retry` could not rotate away). See [Fallback models](../../../service/routing/README.md#fallback-models) |
@@ -167,7 +168,7 @@ What is kept:
   OpenAI, Anthropic, OpenRouter, Google, Stripe, Slack, npm, SendGrid, Hugging Face, Databricks,
   Atlassian, Doppler, Linear, Shopify, Telegram, age, JWTs, Bitcoin extended and Ethereum keys, PEM
   private keys, PyPI, DigitalOcean), and Grove's own keys (`gr_…`), becomes `[SECRET:<format>]`
-  under OpenRouter's labels (`payloadsecrets.go`). A known prefix followed by at least 16 key
+  under OpenRouter's labels (`service/guardrail/secrets.go`, the list the [secrets guardrail](../../../service/guardrail/README.md#secrets-in-a-prompt) replaces on the wire). A known prefix followed by at least 16 key
   characters is enough, whatever the length past that — OpenRouter's own rule for most formats, and
   a superset of its match where it pins a length or marker, so a key of an odd size still goes; the
   floor keeps names like `hf_token` intact. Two keep a strict shape because their prefix says too
@@ -245,7 +246,8 @@ chunked), what the payload line calls `prompt_bytes`. `stream` is whether that b
 streamed answer. `tokens` is what the upstream reported, `prompt`, `completion` and `cached`: the
 counts as read off its usage line, not the usage record's, which adds the passes a vendor bills
 apart and lands each count under the pricing's counter. A stream cut before its usage line has no
-`tokens`. `user_agent` is the client's own, `-` when it sent none, and `version` is the build that
+`tokens`. `redacted` is each secret format the `guardrail` stage replaced in the prompt, comma
+separated, absent when it replaced none. `user_agent` is the client's own, `-` when it sent none, and `version` is the build that
 served the request.
 
 Where the time went is on the line as three groups, in milliseconds, none of which reaches the
@@ -253,7 +255,7 @@ client. `latency` is the split: `total_ms` = `upload_ms` + `gateway_ms` + `upstr
 `upload_ms` the `body` stage (the wait for the client's body, and its decode), `ttfb_ms` the
 client's first byte and `vendor_ms` the hop as the vendor's own clock
 had it (`openai-processing-ms`, `-` from one that sends none). `gateway` is our share by stage —
-`auth`, `quota`, `route` (its capacity wait included), `fallback` and `retry` (holding the
+`auth`, `quota`, `guardrail`, `route` (its capacity wait included), `fallback` and `retry` (holding the
 attempts they discarded, each of which has an attempt line), `transform`, `upstreamauth` — then
 `respond`, ours between the upstream's first body byte and the client's, and `other`, every stage
 and gap not named; the named phases and `other` sum to `gateway_ms`. A stage the request never reached is absent. `hop` is the upstream hop as
@@ -296,13 +298,13 @@ is in the process log, `fallback skipped`.
 One file in `transport/http/middleware/`, one `Register`, one name in the chain.
 
 ```go
-func init() { Register("guardrails", newGuardrails) }
+func init() { Register("clients", newClients) }
 
-func newGuardrails(deps Deps) (Middleware, error) {
+func newClients(deps Deps) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := From(r)          // Identity, Model, Body, Decision — whatever ran above
-			if bad(state.Body) {
+			if retired(r.UserAgent(), state.Identity) {
 				deny(w, r, domain.Deny(http.StatusForbidden, "blocked by policy"))
 				return
 			}
@@ -317,6 +319,9 @@ registered is refused and the running chain is kept.
 
 If it needs something not on `Deps`, that is the signal to add it there — and to ask whether the
 thing it needs belongs on the request path at all.
+
+A check on the prompt that a team switches on is not a new stage: it is a file in
+[service/guardrail](../../../service/guardrail/README.md#add-a-guardrail), run by `guardrail`.
 
 ## Offload a decision to another service
 

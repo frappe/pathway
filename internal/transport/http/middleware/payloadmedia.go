@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/frappe/pathway/internal/service/guardrail"
 )
 
 // mediaKeep is the largest inline media item the payload log keeps as sent. A screenshot fits; a
@@ -26,7 +28,7 @@ var mediaKeys = map[string]bool{"data": true, "b64_json": true}
 // those would corrupt an image the log is keeping. A body with nothing to change comes back as it
 // was, byte-for-byte; most never get decoded.
 func scrubPayload(body []byte) []byte {
-	if len(body) <= mediaKeep && !mayHoldSecret(body) {
+	if len(body) <= mediaKeep && !guardrail.MayHoldSecret(body) {
 		return body
 	}
 	var doc any
@@ -34,7 +36,7 @@ func scrubPayload(body []byte) []byte {
 	decoder.UseNumber() // a re-encoded number must read as the client wrote it
 	if decoder.Decode(&doc) != nil {
 		// Not JSON: text, scanned whole. It holds no media this could recognise.
-		if redacted, changed := redactSecrets(string(body)); changed {
+		if redacted, changed := guardrail.RedactSecrets(string(body)); changed {
 			return []byte(redacted)
 		}
 		return body
@@ -54,7 +56,7 @@ func scrubPayload(body []byte) []byte {
 // scrubStream is scrubPayload per `data:` line of an event stream. A secret the model streams
 // across several events is never whole in one, and is not caught.
 func scrubStream(body []byte) []byte {
-	if len(body) <= mediaKeep && !mayHoldSecret(body) {
+	if len(body) <= mediaKeep && !guardrail.MayHoldSecret(body) {
 		return body
 	}
 	lines := bytes.Split(body, []byte("\n"))
@@ -102,7 +104,7 @@ func scrubValue(v any) bool {
 func scrubString(key, s string, parent map[string]any) (string, bool) {
 	mediaType, encoded, isMedia := mediaOf(key, s, parent)
 	if !isMedia {
-		return redactSecrets(s)
+		return guardrail.RedactSecrets(s)
 	}
 	if len(s) <= mediaKeep {
 		return s, false

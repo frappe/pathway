@@ -39,6 +39,10 @@ type State struct {
 	// the payload log: the parts up to its model field, and the rest too on a vendor route, whose
 	// form is walked whole. Never the file itself. Nil on every other path.
 	Form *formFields
+	// Redacted is what the guardrail stage replaced in the body, by name and sorted, and Forward
+	// the body it left: what every attempt is sent in place of Raw. Both nil when it replaced none.
+	Redacted []string
+	Forward  []byte
 
 	// Fallbacks is the other models the caller named, in their order, still untried. Fallback is
 	// the one of them serving this request; blank while the model asked for is.

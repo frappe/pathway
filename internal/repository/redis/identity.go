@@ -200,6 +200,7 @@ func teamRecord(h map[string]string) (domain.TeamRecord, error) {
 		KeyLimits:   keyLimits,
 		CapMessage:  h["cap_message"],
 		AllowedIPs:  allowedIPs,
+		Secrets:     h["secrets"],
 	}, nil
 }
 
@@ -212,6 +213,7 @@ func writeTeam(ctx context.Context, p redis.Pipeliner, rec repository.TeamUpsert
 		"key_limits":   rec.KeyLimits,  // always written: blank is what clears the per-key rows
 		"cap_message":  rec.CapMessage, // always written: blank is what clears a dropped message
 		"allowed_ips":  rec.AllowedIPs, // always written: blank is what opens the team to anywhere again
+		"secrets":      rec.Secrets,    // always written: blank is what switches redaction off again
 	})
 }
 

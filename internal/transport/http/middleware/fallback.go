@@ -147,11 +147,15 @@ func rewriteBody(r *http.Request, state *State) {
 	}
 }
 
-// replayBody puts the client's body back for another attempt, decoded afresh: the transforms are
-// not idempotent.
+// replayBody puts the body back for another attempt, decoded afresh: the transforms are not
+// idempotent. The client's own, or what the guardrail stage left of it.
 func replayBody(r *http.Request, state *State) {
+	raw := state.Raw
+	if state.Forward != nil {
+		raw = state.Forward
+	}
 	state.Body = nil
-	_ = sonic.Unmarshal(state.Raw, &state.Body)
-	restoreBody(r, state.Raw)
+	_ = sonic.Unmarshal(raw, &state.Body)
+	restoreBody(r, raw)
 	rewriteBody(r, state)
 }

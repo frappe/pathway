@@ -261,6 +261,7 @@ It is not architecture for its own sake — it bought three specific things:
 | Engine vs vendor routing | `service/routing/engine.go`, `service/routing/vendor.go`; their auth and key ring in `transport/http/middleware/engine.go`, `vendor.go` | [service/routing](internal/service/routing/README.md) |
 | What a vendor reads differently | `service/vendor/` — one type per upstream, in the file of its name (`openai.go`, `deepseek.go`, `baseten.go`, `anthropic.go`, `engine.go`), behind the `Vendor` interface in `vendor.go`: its `Headers`, one method per rewrite, `CacheKey`, `Answered`, `Peeks`, `Classify`, `Relay` | [service/vendor](internal/service/vendor/README.md), [vendor_quirks.md](internal/service/vendor/vendor_quirks.md) |
 | Body rewrites on the way to an upstream | `service/transform/` | [service/transform](internal/service/transform/README.md) |
+| Checks on a prompt a team switched on | `service/guardrail/` — a file a guardrail, run by `Apply` | [service/guardrail](internal/service/guardrail/README.md) |
 | May this caller use this model? | `domain/access.go` — `CanUse`, `Evaluate` | [service/admission](internal/service/admission/README.md) |
 | How many tokens did that cost? | `domain/usage.go` — `ParseUsage` | [service/metering](internal/service/metering/README.md) |
 | Is this target broken? | `domain/health.go` | [Passive ejection](internal/service/routing/README.md#passive-ejection) |
@@ -283,7 +284,7 @@ It is not architecture for its own sake — it bought three specific things:
 client
   │ TLS, HTTP/2
   ▼
-recover → accesslog → drain → auth → quota → body → modelaccess → payloadlog → route → meter → fallback → retry → transform → upstreamauth
+recover → accesslog → drain → auth → quota → body → modelaccess → payloadlog → guardrail → route → meter → fallback → retry → transform → upstreamauth
   │
   ▼
 proxy ──► engine (or ingress ──► engine)

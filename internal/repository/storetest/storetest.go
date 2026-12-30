@@ -41,6 +41,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AKeyUnderANewIDKeepsItsSpend", aKeyUnderANewIDKeepsItsSpend},
 		{"EveryPatchRunTwiceMovesNoSpend", everyPatchRunTwiceMovesNoSpend},
 		{"ATeamCarriesItsAllowedIPs", aTeamCarriesItsAllowedIPs},
+		{"ATeamCarriesItsSecretsPolicy", aTeamCarriesItsSecretsPolicy},
 		{"AReplayLandsOnce", aReplayLandsOnce},
 		{"ARequestSentTwiceLandsOnce", aRequestSentTwiceLandsOnce},
 		{"AnAccrualWithNoIDIsRefused", anAccrualWithNoIDIsRefused},
@@ -434,6 +435,22 @@ func aTeamCarriesItsAllowedIPs(t *testing.T, store repository.Store) {
 		holder, _, err := store.Keys.Resolve(ctx, "k1")
 		if err != nil || holder.Team == nil || len(holder.Team.AllowedIPs) != c.want {
 			t.Fatalf("pushed %q: team = %+v, %v; want %d ranges", c.list, holder.Team, err, c.want)
+		}
+	}
+}
+
+// A team's secrets policy reads back beside its key, and a push without it switches it off again.
+func aTeamCarriesItsSecretsPolicy(t *testing.T, store repository.Store) {
+	must(t, store.Keys.Upsert(ctx, heldBy("T-1")))
+	for _, policy := range []string{domain.SecretsRedact, ""} {
+		rec := repository.TeamUpsert{Team: "T-1", Secrets: policy}
+		_, err := store.State.Apply(ctx, repository.StatePush{Teams: map[string]repository.TeamBucket{
+			domain.BucketOf("T-1"): {Hash: "h" + policy, Records: []repository.TeamUpsert{rec}},
+		}})
+		must(t, err)
+		holder, _, err := store.Keys.Resolve(ctx, "k1")
+		if err != nil || holder.Team == nil || holder.Team.Secrets != policy {
+			t.Fatalf("pushed %q: team = %+v, %v", policy, holder.Team, err)
 		}
 	}
 }
