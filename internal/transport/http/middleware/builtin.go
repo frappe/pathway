@@ -832,7 +832,7 @@ func (s *statusRecorder) Write(p []byte) (int, error) {
 
 // gatewayPhases are the stages that do work on a request, in chain order, each named on the line
 // when the request reached it. Every other stage, and the glue between stages, is `other`.
-var gatewayPhases = []string{"ingressauth", "pick", "auth", "quota", "route", "fallback", "retry", "transform", "upstreamauth"}
+var gatewayPhases = []string{"ingressauth", "pick", "auth", "quota", "guardrail", "route", "fallback", "retry", "transform", "upstreamauth"}
 
 // timing is where the request's time went, in three groups. `latency` splits the total into the
 // client's upload, the gateway's and the upstream's. `gateway` names the stages that did work,

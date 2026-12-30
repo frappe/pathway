@@ -1,4 +1,4 @@
-package middleware
+package guardrail
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"github.com/bytedance/sonic"
 )
 
-// reach is how much of a JSON value is text a model reads. The secrets stage opens that and
+// reach is how much of a JSON value is text a model reads. redactPrompt opens that and
 // nothing else: a thinking block's signature, an encrypted blob, a URL or an id can hold a run
 // shaped like a key, and a request with one of those rewritten is refused upstream.
 type reach int

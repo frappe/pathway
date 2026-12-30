@@ -60,7 +60,7 @@ func TestTheAccessLineSaysWhereTheTimeWent(t *testing.T) {
 	}
 	stages := group(t, line, "gateway")
 	var named float64
-	for _, name := range []string{"auth", "quota", "route", "fallback", "retry", "transform", "upstreamauth", "respond", "other"} {
+	for _, name := range []string{"auth", "quota", "guardrail", "route", "fallback", "retry", "transform", "upstreamauth", "respond", "other"} {
 		seconds, ok := stages[name].(float64)
 		if !ok || seconds < 0 {
 			t.Errorf("gateway.%s = %v, want a duration", name, stages[name])

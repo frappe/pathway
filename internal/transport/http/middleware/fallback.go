@@ -148,7 +148,7 @@ func rewriteBody(r *http.Request, state *State) {
 }
 
 // replayBody puts the body back for another attempt, decoded afresh: the transforms are not
-// idempotent. The client's own, or what the secrets stage left of it.
+// idempotent. The client's own, or what the guardrail stage left of it.
 func replayBody(r *http.Request, state *State) {
 	raw := state.Raw
 	if state.Forward != nil {

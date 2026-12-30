@@ -45,7 +45,7 @@ Every `X-Grove-*` header, and who it is between:
 | `X-Grove-Metadata` | client → gateway | the caller's own tags for the access line (see [Correlation](middleware/README.md#correlation)). Taken off before the hop |
 | `X-Grove-Fallback` | gateway → client | the fallback that served |
 | `X-Grove-Changed` | gateway → client | what the gateway changed in the request that alters what the model does, as `field=value` |
-| `X-Grove-Redacted` | gateway → client | the secret formats replaced in the prompt before it went upstream (see [Secrets in a prompt](middleware/README.md#secrets-in-a-prompt)) |
+| `X-Grove-Redacted` | gateway → client | the secret formats replaced in the prompt before it went upstream (see [Secrets in a prompt](../../service/guardrail/README.md#secrets-in-a-prompt)) |
 | `X-Grove-Model`, `X-Grove-Session-Key` | gateway → ingress | the model to pick a replica of, and the session to keep on it. Taken off a request to anything that is not an ingress |
 | `X-Grove-Engine` | ingress → gateway | the replica that served: how usage reaches a placement the gateway never picked. Read here, not relayed to the client |
 | `X-Grove-Reason` | ingress → gateway | why the ingress refused; `no-replica` keeps that 503 from counting against it. Read here, not relayed |

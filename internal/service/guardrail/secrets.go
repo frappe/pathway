@@ -1,11 +1,43 @@
-package middleware
+package guardrail
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/frappe/pathway/internal/domain"
+	"github.com/frappe/pathway/internal/service/transform"
 )
+
+// promptFields are the top-level fields that carry what the model reads, on either surface. Tool
+// definitions, metadata and settings are not among them and are never opened.
+var promptFields = []string{"messages", "input", "system", "instructions", "prompt"}
+
+// redactPrompt replaces the secrets in a body's prompt fields and names the formats it replaced,
+// sorted. Only a field that held one is rewritten. A body it cannot read is refused rather than
+// forwarded unchecked.
+func redactPrompt(body transform.Body) ([]string, error) {
+	found := map[string]bool{}
+	for _, field := range promptFields {
+		raw, sent := body[field]
+		if !sent {
+			continue
+		}
+		walk := textWalk{raw: raw}
+		if err := walk.run(keyed.under(field)); err != nil {
+			return nil, domain.Deny(400, "request body could not be checked for secrets")
+		}
+		if walk.out != nil {
+			body[field] = walk.rewritten()
+		}
+		for _, label := range walk.labels {
+			found[label] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(found)), nil
+}
 
 // secretFormat is one detectable secret. Go's regexp has no fast path for these shapes — run over
 // every body it costs about 25ms a megabyte each — so each is guarded by a literal it cannot match
@@ -88,8 +120,9 @@ func tail(prefix, class string) *regexp.Regexp {
 	return regexp.MustCompile(`\b` + prefix + class + `{` + strconv.Itoa(secretTail) + `,}`)
 }
 
-// mayHoldSecret is the cheap gate: a body nothing matches is logged untouched, without decoding.
-func mayHoldSecret(body []byte) bool {
+// MayHoldSecret is the payload log's cheap gate: a body nothing matches is logged untouched,
+// without decoding.
+func MayHoldSecret(body []byte) bool {
 	s := string(body)
 	for _, format := range secretFormats {
 		if format.possible(s) && format.re.MatchString(s) {
@@ -99,14 +132,15 @@ func mayHoldSecret(body []byte) bool {
 	return false
 }
 
-// redactSecrets replaces every secret in one piece of text with [SECRET:<label>], in the list's
-// order, so a specific format claims its text before a general one sees it.
-func redactSecrets(s string) (string, bool) {
+// RedactSecrets replaces every secret in one piece of text with [SECRET:<label>], in the list's
+// order, so a specific format claims its text before a general one sees it. The payload log's:
+// every format, on any text.
+func RedactSecrets(s string) (string, bool) {
 	s, labels := redactFormats(s, secretFormats)
 	return s, len(labels) > 0
 }
 
-// redactFormats is redactSecrets over the formats given, and names each one it replaced.
+// redactFormats is RedactSecrets over the formats given, and names each one it replaced.
 func redactFormats(s string, formats []secretFormat) (string, []string) {
 	var labels []string
 	for _, format := range formats {
@@ -119,7 +153,7 @@ func redactFormats(s string, formats []secretFormat) (string, []string) {
 	return s, labels
 }
 
-// wireFormats is what the secrets stage replaces in a request on its way up: every format but the
+// wireFormats is what redactPrompt replaces in a request on its way up: every format but the
 // Ethereum key, whose shape is every transaction hash too. A log line can carry that false match;
 // a prompt about a transaction cannot.
 var wireFormats = slices.DeleteFunc(slices.Clone(secretFormats), func(format secretFormat) bool {

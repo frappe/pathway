@@ -59,7 +59,7 @@ the key still carries any. The same four fields on the key
 record are what a control plane from before teams wrote: `limited`, `log_payloads` and
 `cap_message` are read only while the store holds no team record, `limits` only while the key
 still carries any. `secrets` is the team's only, `redact` or blank: what the
-[secrets stage](../../transport/http/middleware/README.md#secrets-in-a-prompt) does with a key in
+[secrets guardrail](../../service/guardrail/README.md#secrets-in-a-prompt) does with a key in
 a prompt; a push naming any other value is refused. `budget_window` stays the key's: it names which `spent:` field its cap reads,
 and the accrual, the adjustment and the spend read all take it off the key's record.
 

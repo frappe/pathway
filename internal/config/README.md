@@ -30,7 +30,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
 {
   "log_level": "info",
   "middleware": ["recover", "accesslog", "drain", "auth", "quota", "body", "modelaccess",
-                 "payloadlog", "secrets", "route", "meter", "fallback", "retry", "transform",
+                 "payloadlog", "guardrail", "route", "meter", "fallback", "retry", "transform",
                  "upstreamauth"],
   "transforms": ["providerbody", "modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields"],
   "synthetic_session_ttl": "0s",

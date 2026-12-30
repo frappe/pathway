@@ -22,7 +22,7 @@ func redactingFixture(t *testing.T) (*fixture, *bytes.Buffer) {
 	return f, captureAccess(t, f)
 }
 
-// The whole stage through the chain: the engine is sent the placeholder, the caller is told which
+// The secrets guardrail through the chain: the engine is sent the placeholder, the caller is told which
 // format was replaced, and the access line says so without the secret.
 func TestATeamThatAskedHasItsSecretsReplacedBeforeTheHop(t *testing.T) {
 	f, access := redactingFixture(t)
