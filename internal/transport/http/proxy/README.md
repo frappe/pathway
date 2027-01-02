@@ -14,10 +14,14 @@ A dial and a TLS handshake are paid only by the first request to a host after:
 
 - a start or a binary upgrade;
 - `upstream_keepalive_timeout` with no traffic to that host;
-- a SIGUSR1 that changed any tunable, because `Reconfigure` drops the whole pool.
+- a SIGUSR1 that changed a tunable a transport is built with (`upstream_read_timeout`,
+  `upstream_keepalive_timeout`, `upstream_tls_verify`), because `Reconfigure` then drops the whole
+  pool. Any other change keeps every connection.
 
-Each of those is a full handshake: no TLS session cache is set. The pool size is not a tunable; it
-is set in `proxy.transportFor`.
+The redial after an idle close resumes the TLS session of the connection before it: each transport
+keeps a session cache of its own, so a session never crosses `verify`. A start, a binary upgrade
+and a dropped pool begin with none and handshake in full. The pool size is not a tunable; it is
+set in `proxy.transportFor`.
 
 Each hop's events — connect, TLS handshake, request written, first response byte, body done — are
 stamped off `net/http/httptrace` into `Outcome.Hop` and reach the access line as `hop`, with the whole

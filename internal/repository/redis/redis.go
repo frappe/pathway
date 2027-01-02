@@ -75,7 +75,6 @@ func (c *Client) Store() repository.Store {
 		Keys:     keys{c.rdb},
 		Groups:   groups{c.rdb},
 		Routes:   routes{c.rdb},
-		Sessions: sessions{c.rdb},
 		InFlight: inFlight{c.rdb},
 		Health:   health{c.rdb},
 		Usage:    usage{c.rdb},

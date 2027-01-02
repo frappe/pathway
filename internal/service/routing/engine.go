@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/frappe/pathway/internal/domain"
+	"github.com/frappe/pathway/internal/repository"
 )
 
 // pickEngine is the self-hosted router: a table of engines and ingresses of ours, each with
@@ -30,13 +31,6 @@ func (s *Service) pickEngine(ctx context.Context, req Request, table []domain.Ro
 		return Decision{}, domain.Deny(503, "no healthy server for model")
 	}
 
-	if session != "" {
-		if err := s.sessions.Pin(ctx, session, route.EngineURL, ttl); err != nil {
-			// A lost pin costs one cold prefix cache, not a wrong answer.
-			s.log.Warn("session pin failed", "rid", req.RequestID, "session", session, "err", err)
-		}
-	}
-
 	decision := Decision{
 		Route:     route,
 		RequestID: req.RequestID,
@@ -47,9 +41,9 @@ func (s *Service) pickEngine(ctx context.Context, req Request, table []domain.Ro
 	if route.IsIngress() && session != "" {
 		decision.SessionKey = domain.SHA256Hex(session)
 	}
-	if err := s.inFlight.Claim(ctx, route.EngineURL, decision.RequestID); err != nil {
-		// Undercounting an engine biases it toward more traffic; refusing the request over a
-		// counter would be worse.
+	if err := s.inFlight.Claim(ctx, route.EngineURL, decision.RequestID, repository.Pin{Session: session, TTL: ttl}); err != nil {
+		// Undercounting an engine biases it toward more traffic, and a lost pin costs one cold
+		// prefix cache; refusing the request over either would be worse.
 		s.log.Warn("in-flight claim failed", "rid", decision.RequestID, "engine", route.EngineURL, "err", err)
 	}
 	s.log.Debug("route picked",
@@ -91,7 +85,7 @@ func (s *Service) waitForRoom(ctx context.Context, table []domain.Route, stickyU
 // PickReplica is the ingress tier: the same rule with no session synthesis, no region (every
 // replica is in this ingress's own VPC) and an already-opaque session key.
 func (s *Service) PickReplica(ctx context.Context, model, sessionKey, requestID string) (domain.Route, error) {
-	table, err := s.routes.Get(ctx, model)
+	table, err := s.tables.get(ctx, model)
 	if err != nil || len(table) == 0 {
 		// no-replica, not unhealthy. The gateway must not eject a whole network over one model
 		// that has nowhere to go inside it.
@@ -107,12 +101,7 @@ func (s *Service) PickReplica(ctx context.Context, model, sessionKey, requestID 
 	if status != 200 {
 		return domain.Route{}, domain.Deny(503, "no-replica")
 	}
-	if sessionKey != "" {
-		if err := s.sessions.Pin(ctx, sessionKey, route.EngineURL, StickyTTL); err != nil {
-			s.log.Warn("replica pin failed", "rid", requestID, "err", err)
-		}
-	}
-	if err := s.inFlight.Claim(ctx, route.EngineURL, requestID); err != nil {
+	if err := s.inFlight.Claim(ctx, route.EngineURL, requestID, repository.Pin{Session: sessionKey, TTL: StickyTTL}); err != nil {
 		s.log.Warn("in-flight claim failed", "rid", requestID, "engine", route.EngineURL, "err", err)
 	}
 	return route, nil

@@ -59,9 +59,11 @@ type Routes interface {
 	DeleteModels(ctx context.Context, models []string) error
 }
 
-// Sessions is the affinity pin: a caller keeps its engine so its prefix cache stays warm.
-type Sessions interface {
-	Pin(ctx context.Context, session, engineURL string, ttl time.Duration) error
+// Pin is the affinity a claim leaves behind: a caller keeps its engine so its prefix cache stays
+// warm. The zero value pins nothing.
+type Pin struct {
+	Session string
+	TTL     time.Duration
 }
 
 // InFlight counts what is running on each engine right now. Gateway-local: the control plane has
@@ -72,7 +74,9 @@ type InFlight interface {
 	Counts(ctx context.Context, engineURLs []string) ([]int, error)
 	// PickState is everything an engine pick reads, in one round trip. A blank session has no pin.
 	PickState(ctx context.Context, session string, engineURLs []string) (PickState, error)
-	Claim(ctx context.Context, engineURL, requestID string) error
+	// Claim counts the request on the engine and pins the session there, both or neither, in one
+	// round trip.
+	Claim(ctx context.Context, engineURL, requestID string, pin Pin) error
 	Release(ctx context.Context, engineURL, requestID string) error
 }
 
@@ -195,7 +199,6 @@ type Store struct {
 	Keys     Keys
 	Groups   Groups
 	Routes   Routes
-	Sessions Sessions
 	InFlight InFlight
 	Health   Health
 	Usage    Usage

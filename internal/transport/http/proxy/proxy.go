@@ -124,6 +124,13 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
+// dialled is the options a transport is built with. The rest are read per request, so a change to
+// one of them alone leaves the pool as it is.
+func (o Options) dialled() Options {
+	o.RealtimeMaxDuration, o.RealtimeTick, o.StreamTimeline = 0, 0, false
+	return o
+}
+
 // Proxy holds the transports. One per target host and verification setting rather than one for the
 // fleet: it is what makes verification a property of the hop instead of a property of the whole
 // listener, and what stops an external hop borrowing a pooled connection dialled without checks.
@@ -149,14 +156,18 @@ func New(opts Options, log *slog.Logger) *Proxy {
 	}
 }
 
-// Reconfigure replaces the options and DROPS the transport pool. Verification and the header
-// timeout are baked in at build time, so keeping it would leave engines already dialled on the old
-// setting and new ones on the new. Live connections finish on the old transport, then it is garbage.
+// Reconfigure replaces the options, and DROPS the transport pool when one a transport is built
+// with changed. Verification and the timeouts are baked in at build time, so keeping it would leave
+// engines already dialled on the old setting and new ones on the new. Live connections finish on
+// the old transport, then it is garbage. Any other change keeps every connection.
 func (p *Proxy) Reconfigure(opts Options) {
+	opts = opts.withDefaults()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.opts = opts.withDefaults()
-	p.transports = map[string]http.RoundTripper{}
+	if opts.dialled() != p.opts.dialled() {
+		p.transports = map[string]http.RoundTripper{}
+	}
+	p.opts = opts
 }
 
 // Forward proxies to target (a base URL; the client's path is appended) and fills outcome with what
@@ -415,13 +426,8 @@ func isEventStream(resp *http.Response) bool {
 // public internet carrying its own API key, and an unverified hop there is a key handed to whoever
 // answers the address.
 func (p *Proxy) transportFor(base *url.URL, external bool) http.RoundTripper {
-	verify := external || p.opts.VerifyUpstream
-	// The key carries `verify`: two hops to one host that disagree about it must not share a
-	// connection pool dialled under the weaker one.
-	host := fmt.Sprintf("%s://%s|verify=%t", base.Scheme, base.Host, verify)
-
 	p.mu.RLock()
-	existing, ok := p.transports[host]
+	existing, ok := p.transports[poolKey(base, external || p.opts.VerifyUpstream)]
 	p.mu.RUnlock()
 	if ok {
 		return existing
@@ -429,10 +435,13 @@ func (p *Proxy) transportFor(base *url.URL, external bool) http.RoundTripper {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Read under this lock: a Reconfigure may have landed since the read above.
+	opts := p.opts
+	verify := external || opts.VerifyUpstream
+	host := poolKey(base, verify)
 	if existing, ok := p.transports[host]; ok {
 		return existing
 	}
-	opts := p.opts
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: opts.DialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -446,10 +455,19 @@ func (p *Proxy) transportFor(base *url.URL, external bool) http.RoundTripper {
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: !verify, //nolint:gosec // see Options.VerifyUpstream
 			MinVersion:         tls.VersionTLS12,
+			// A redial after an idle close resumes the session of the connection before it. The
+			// transport's own cache, so a session never crosses `verify`.
+			ClientSessionCache: tls.NewLRUClientSessionCache(0),
 		},
 	}
 	p.transports[host] = transport
 	return transport
+}
+
+// poolKey names a target's transport. It carries `verify`: two hops to one host that disagree
+// about it must not share a connection pool dialled under the weaker one.
+func poolKey(base *url.URL, verify bool) string {
+	return fmt.Sprintf("%s://%s|verify=%t", base.Scheme, base.Host, verify)
 }
 
 // singleJoin appends the client's path to the target's base without doubling or dropping a slash.

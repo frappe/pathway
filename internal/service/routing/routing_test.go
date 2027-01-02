@@ -385,10 +385,11 @@ func TestAVendorRowThatDeniesTheToolNamedIsRefused(t *testing.T) {
 	vendor.Kind, vendor.Dialect, vendor.DeniedTools = "provider", domain.DialectOpenAI, []string{"web_search_options", "web_search_preview"}
 	search := Request{
 		Model: "qwen3-4b", MeterID: "meter", KeyPrefix: "abc123", Dialect: domain.DialectOpenAI,
-		Path: "/v1/chat/completions", Tools: []string{"messages", "model", "web_search_options"},
+		Path:  "/v1/chat/completions",
+		Tools: func() []string { return []string{"messages", "model", "web_search_options"} },
 	}
 	function := search
-	function.Tools = []string{"messages", "model", "tools", "function"}
+	function.Tools = func() []string { return []string{"messages", "model", "tools", "function"} }
 
 	store := memory.New()
 	store.Routes["qwen3-4b"] = []domain.Route{vendor}
@@ -403,6 +404,19 @@ func TestAVendorRowThatDeniesTheToolNamedIsRefused(t *testing.T) {
 	}
 	if _, err := svc.Pick(context.Background(), function); err != nil {
 		t.Errorf("a function tool was refused: %v", err)
+	}
+}
+
+// The tools a request names cost a decode of each, so a table that denies none never asks for
+// them: every row we run ourselves.
+func TestTheToolsAreNotReadForATableThatDeniesNone(t *testing.T) {
+	svc := serviceOver(twoEngines(), Options{})
+	_, err := svc.Pick(context.Background(), Request{
+		Model: "qwen3-4b", MeterID: "meter", KeyPrefix: "abc123",
+		Tools: func() []string { t.Error("the tools were read"); return nil },
+	})
+	if err != nil {
+		t.Fatalf("Pick: %v", err)
 	}
 }
 

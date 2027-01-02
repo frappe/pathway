@@ -12,6 +12,11 @@ all five steps below, pins the session and claims an in-flight slot. The **vendo
 never counted, ejected or pinned, so capacity, stickiness and in-flight see nothing — then takes
 the next credential round the row's key ring.
 
+A model's table is read from the store once and kept in the process for `route_table_ttl` (1s),
+each pick working on a copy of its own: a pushed change reaches a pick that late, on every gateway
+of the store. `0s` reads the store on every pick. Only a table with a placement is kept, and past
+the TTL a store that cannot be read is an error, never the table last read.
+
 `domain.PickRoute` decides, in this order. Every step narrows the set the next one sees.
 
 1. **Healthy and routable.** A row must be `healthy` (pushed by the control plane, then possibly
@@ -33,7 +38,8 @@ the next credential round the row's key ring.
 
 A caller names its session with the `X-Grove-Session` header or the body's `user` field; the header
 wins. The pin lives at `sticky:<session>` for 30 minutes and holds a caller to one engine so its
-prefix cache stays warm.
+prefix cache stays warm. It is written with the slot's claim, one round trip for both, so a claim
+the store refuses leaves no pin either: the request is served all the same.
 
 A caller that names nothing is **balanced** by default. Setting `synthetic_session_ttl` synthesises
 one from `sha256(meter_id|model)`, which pins a whole API key to one engine — what a

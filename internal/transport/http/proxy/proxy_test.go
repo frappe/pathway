@@ -102,6 +102,59 @@ func TestTheKeepaliveTimeoutReachesTheTransport(t *testing.T) {
 	}
 }
 
+// A reload that moves nothing a transport is built with must not cost every upstream a redial.
+func TestAReloadThatChangesNoTransportSettingKeepsThePool(t *testing.T) {
+	base, _ := url.Parse("https://engine.internal")
+	p := New(Options{}, quiet())
+	before := p.transportFor(base, false)
+	p.Reconfigure(Options{StreamTimeline: true, RealtimeTick: time.Minute, RealtimeMaxDuration: time.Hour})
+	if p.transportFor(base, false) != before {
+		t.Error("the pool was dropped by a reload that changed no transport setting")
+	}
+	if !p.streamTimeline() {
+		t.Error("the reload's own change did not land")
+	}
+}
+
+// A hop reads the options a reload is replacing; under -race this fails if it reads them unlocked.
+func TestAReloadUnderTrafficIsNoRace(t *testing.T) {
+	base, _ := url.Parse("https://engine.internal")
+	p := New(Options{}, quiet())
+	reloaded := make(chan struct{})
+	go func() {
+		defer close(reloaded)
+		for i := range 200 {
+			p.Reconfigure(Options{VerifyUpstream: i%2 == 0})
+		}
+	}()
+	for range 200 {
+		p.transportFor(base, false)
+	}
+	<-reloaded
+}
+
+// A connection dialled again to a host resumes the TLS session of the one before it.
+func TestARedialResumesTheTLSSession(t *testing.T) {
+	engine := tlsEngine(t)
+	base, _ := url.Parse(engine.URL)
+	transport := New(Options{}, quiet()).transportFor(base, false).(*http.Transport)
+	client := &http.Client{Transport: transport}
+	var resumed bool
+	for range 2 {
+		resp, err := client.Get(engine.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		resumed = resp.TLS.DidResume
+		transport.CloseIdleConnections()
+	}
+	if !resumed {
+		t.Error("the second connection handshook in full")
+	}
+}
+
 // deadClient is a browser tab closed mid-stream: the response writer refuses the copy, which is
 // what makes net/http's ReverseProxy panic with http.ErrAbortHandler.
 type deadClient struct{ *httptest.ResponseRecorder }

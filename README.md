@@ -210,8 +210,9 @@ The rule everywhere: **one owner per piece of state that can drift.**
 | identity, decision, usage line | inside that State | one request | whichever stage wrote it |
 | resolved tunables | `config.Live` | until SIGUSR1 | `built.reload` |
 | the middleware chain | `atomic.Pointer` in `Server` | until SIGUSR1 | `Server.SetChain` |
-| transport pool | `proxy.Proxy` | until a tunable changes | `Proxy.Reconfigure` |
+| transport pool | `proxy.Proxy` | until a tunable it is built with changes | `Proxy.Reconfigure` |
 | certificate | `certLoader` | until the file's mtime moves | the loader |
+| a model's route table, as read | `routing.Service` | `route_table_ttl` | the pick that read it |
 | sticky, in-flight, health, usage | the box's Redis | minutes to a pull cycle | this box (or its store's gateways) |
 | keys, groups, routes | the box's Redis | until the next push | **the control plane** |
 
@@ -229,8 +230,9 @@ One goroutine per request, as net/http gives it. What is shared between them:
   or interrupts a request mid-chain.
 - **`transform.Chain`** — `RWMutex`, read per request and replaced in place, so the middleware's
   pointer to it stays valid across a reload.
-- **The transport pool** — `RWMutex` with double-checked insert; replaced wholesale on
-  `Reconfigure`, so in-flight requests finish on the transport they started with.
+- **The transport pool** — `RWMutex` with double-checked insert; replaced wholesale when
+  `Reconfigure` changes what a transport is built with, so in-flight requests finish on the
+  transport they started with.
 - **The drain flag** — `atomic.Bool`.
 - **Redis** — `go-redis` pools connections; every multi-key read is a pipeline or one script, and the
   usage write is a transaction so a drain never sees half a request. The same write stamps the
@@ -303,9 +305,9 @@ What each layer contributes, for one `POST /openai/v1/chat/completions`:
 | 4 | `repository/redis` | one script: `HGETALL key:…`, then each `model_group:…` it names |
 | 5 | `domain` | `Evaluate` — pure, no I/O |
 | 6 | `middleware/body` | bounded read, JSON decode, model out |
-| 7 | `service/routing` | `Pick` — sticky read, in-flight counts, health |
+| 7 | `service/routing` | `Pick` — the route table (held `route_table_ttl`), then sticky read, in-flight counts, health |
 | 8 | `domain` | `PickRoute` — pure again; the whole selection rule |
-| 9 | `service/routing` | claim the slot |
+| 9 | `service/routing` | claim the slot, and pin the session to it |
 | 10 | `middleware/transform` | body rewrites, re-encode if changed |
 | 11 | `transport/http/proxy` | forward, stream back, scrape the usage frame |
 | 12 | `middleware/meter` (deferred) | release the slot, record usage and outcome |

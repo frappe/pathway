@@ -70,6 +70,7 @@ func diff(previous, next Resolved) []string {
 	add("transforms", !SameList(previous.Transforms, next.Transforms))
 	add("synthetic_session_ttl", previous.SyntheticSessionTTL != next.SyntheticSessionTTL)
 	add("capacity_wait", previous.CapacityWait != next.CapacityWait)
+	add("route_table_ttl", previous.RouteTableTTL != next.RouteTableTTL)
 	add("max_body_bytes", previous.MaxBodyBytes != next.MaxBodyBytes)
 	add("upstream_read_timeout", previous.UpstreamReadTimeout != next.UpstreamReadTimeout)
 	add("realtime_max_duration", previous.RealtimeMaxDuration != next.RealtimeMaxDuration)

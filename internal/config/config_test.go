@@ -223,6 +223,25 @@ func TestStreamTimelineIsAReloadableKnob(t *testing.T) {
 	}
 }
 
+// The route table's hold is a knob, and "0s" is off rather than the default.
+func TestRouteTableTTLIsAReloadableKnob(t *testing.T) {
+	path := write(t, `{}`)
+	live, err := Open(path, Defaults(), quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := live.Get().RouteTableTTL; got != time.Second {
+		t.Errorf("default = %v, want 1s", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"route_table_ttl":"0s"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, next, changed, err := live.Reload()
+	if err != nil || next.RouteTableTTL != 0 || !SameList(changed, []string{"route_table_ttl"}) {
+		t.Errorf("next=%v changed=%v err=%v", next.RouteTableTTL, changed, err)
+	}
+}
+
 func TestUpstreamKeepaliveTimeoutIsAReloadableKnob(t *testing.T) {
 	path := write(t, `{}`)
 	live, err := Open(path, Defaults(), quiet())
@@ -314,6 +333,7 @@ func sameResolved(a, b Resolved) bool {
 		SameList(a.Middleware, b.Middleware) &&
 		SameList(a.Transforms, b.Transforms) &&
 		a.SyntheticSessionTTL == b.SyntheticSessionTTL &&
+		a.RouteTableTTL == b.RouteTableTTL &&
 		a.MaxBodyBytes == b.MaxBodyBytes &&
 		a.UpstreamReadTimeout == b.UpstreamReadTimeout &&
 		a.RealtimeMaxDuration == b.RealtimeMaxDuration &&

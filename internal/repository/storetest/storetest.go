@@ -26,7 +26,7 @@ func Run(t *testing.T, open func(t *testing.T) repository.Store) {
 		{"AdjustSpentAppliesOncePerID", adjustSpentAppliesOncePerID},
 		{"AnUnpushedGroupIsTheZeroValue", anUnpushedGroupIsTheZeroValue},
 		{"RoutesListModelsSortedAndDelete", routesListModelsSortedAndDelete},
-		{"ASessionPinsItsEngine", aSessionPinsItsEngine},
+		{"AClaimPinsItsSession", aClaimPinsItsSession},
 		{"InFlightCountsClaimsInTheOrderAsked", inFlightCountsClaimsInTheOrderAsked},
 		{"ASuccessClearsTheFailures", aSuccessClearsTheFailures},
 		{"ProviderKeysTakeClears", providerKeysTakeClears},
@@ -119,20 +119,21 @@ func routesListModelsSortedAndDelete(t *testing.T, store repository.Store) {
 	}
 }
 
-func aSessionPinsItsEngine(t *testing.T, store repository.Store) {
+func aClaimPinsItsSession(t *testing.T, store repository.Store) {
+	must(t, store.InFlight.Claim(ctx, "http://e1", "r1", repository.Pin{}))
 	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "" {
 		t.Fatalf("unpinned: %q, %v", state.Sticky, err)
 	}
-	must(t, store.Sessions.Pin(ctx, "s1", "http://e1", time.Minute))
+	must(t, store.InFlight.Claim(ctx, "http://e1", "r2", repository.Pin{Session: "s1", TTL: time.Minute}))
 	if state, err := store.InFlight.PickState(ctx, "s1", nil); err != nil || state.Sticky != "http://e1" {
 		t.Fatalf("pinned: %q, %v", state.Sticky, err)
 	}
 }
 
 func inFlightCountsClaimsInTheOrderAsked(t *testing.T, store repository.Store) {
-	must(t, store.InFlight.Claim(ctx, "http://e1", "r1"))
-	must(t, store.InFlight.Claim(ctx, "http://e1", "r2"))
-	must(t, store.InFlight.Claim(ctx, "http://e2", "r3"))
+	must(t, store.InFlight.Claim(ctx, "http://e1", "r1", repository.Pin{}))
+	must(t, store.InFlight.Claim(ctx, "http://e1", "r2", repository.Pin{}))
+	must(t, store.InFlight.Claim(ctx, "http://e2", "r3", repository.Pin{Session: "s2", TTL: time.Minute}))
 	must(t, store.InFlight.Release(ctx, "http://e1", "r1"))
 	engines := []string{"http://e2", "http://none", "http://e1"}
 	counts, err := store.InFlight.Counts(ctx, engines)
@@ -140,7 +141,6 @@ func inFlightCountsClaimsInTheOrderAsked(t *testing.T, store repository.Store) {
 		t.Fatalf("Counts = %v, %v, want [1 0 1]", counts, err)
 	}
 	// The pin rides the same read as the counts, and must not shift them.
-	must(t, store.Sessions.Pin(ctx, "s2", "http://e2", time.Minute))
 	state, err := store.InFlight.PickState(ctx, "s2", engines)
 	if err != nil || state.Sticky != "http://e2" || !slices.Equal(state.InFlight, counts) || !slices.Equal(state.Failures, []int{0, 0, 0}) {
 		t.Fatalf("PickState = %+v, %v", state, err)

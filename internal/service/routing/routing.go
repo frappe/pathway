@@ -38,8 +38,9 @@ type Request struct {
 	Inputs []string
 	// Tools is every name the request asks a tool by (domain.SentTools), checked against what a
 	// vendor row denies. Set for the model asked for too: a vendor-run tool is the vendor's bill,
-	// not the caller's mistake to pay for.
-	Tools []string
+	// not the caller's mistake to pay for. A function, since the list costs a decode of every tool
+	// the request carries and only a table that denies one reads it.
+	Tools func() []string
 	// Efforts is every reasoning effort the request names (domain.SentEfforts), checked against what
 	// the model lists. Set only for the model asked for: a fallback is sent an effort it has
 	// instead (the fallbackeffort transform).
@@ -47,6 +48,15 @@ type Request struct {
 	// RequestID was minted at the edge; the claim and the decision carry it. Blank is minted here
 	// rather than claimed as "" — a blank member would silently undercount the engine.
 	RequestID string
+}
+
+// toolsFor is the tools the request names, read only for a table with a row that denies one.
+func (r Request) toolsFor(table []domain.Route) []string {
+	denies := func(candidate domain.Route) bool { return len(candidate.DeniedTools) > 0 }
+	if r.Tools == nil || !slices.ContainsFunc(table, denies) {
+		return nil
+	}
+	return r.Tools()
 }
 
 // Decision is the pick and everything downstream needs to act on it.
@@ -75,8 +85,7 @@ func (d Decision) HealthTarget() string {
 }
 
 type Service struct {
-	routes   repository.Routes
-	sessions repository.Sessions
+	tables   *tables
 	inFlight repository.InFlight
 	ping     func(context.Context) error
 	log      *slog.Logger
@@ -112,11 +121,15 @@ type Options struct {
 	// CapacityWait is how long a pick waits for a slot when every replica is full. Nil or 0 is a
 	// 429 at once.
 	CapacityWait func() time.Duration
+	// TableTTL is how long a model's route table is kept once read, which is how late a push can
+	// reach a pick. Nil or 0 reads the store on every pick.
+	TableTTL func() time.Duration
 }
 
 func New(store repository.Store, log *slog.Logger, opts Options) *Service {
 	return &Service{
-		routes: store.Routes, sessions: store.Sessions, inFlight: store.InFlight, ping: store.Ping,
+		tables:   &tables{routes: store.Routes, ttl: opts.TableTTL},
+		inFlight: store.InFlight, ping: store.Ping,
 		log:          log,
 		region:       opts.Region,
 		syntheticTTL: opts.SyntheticTTL,
@@ -144,7 +157,7 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 		req.RequestID = domain.NewRequestID()
 	}
 
-	table, err := s.routes.Get(ctx, req.Model)
+	table, err := s.tables.get(ctx, req.Model)
 	if err != nil {
 		s.log.Error("route store unreadable", "rid", req.RequestID, "model", req.Model, "err", err)
 		return Decision{}, domain.StoreError("model unavailable", err)
@@ -174,8 +187,9 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 	// A vendor row that denies a tool the request names would run it at our cost. 400 and not the
 	// 404 above: the model serves this surface, the body asks for what is not offered.
 	var refused string
+	tools := req.toolsFor(table)
 	table = slices.DeleteFunc(table, func(candidate domain.Route) bool {
-		if name := domain.Refuses(candidate.DeniedTools, req.Tools); name != "" {
+		if name := domain.Refuses(candidate.DeniedTools, tools); name != "" {
 			refused = name
 			return true
 		}

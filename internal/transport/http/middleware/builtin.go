@@ -323,7 +323,7 @@ func newBody(deps Deps) (Middleware, error) {
 				return
 			}
 
-			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+			raw, err := readBody(w, r, maxBytes)
 			doneReading(err)
 			if err != nil {
 				denyUnreadableBody(w, r, err)
@@ -334,8 +334,8 @@ func newBody(deps Deps) (Middleware, error) {
 			// Only the model is this stage's to judge: a body it cannot be read out of has nowhere
 			// to go. What else the body says is the engine's to reject.
 			state.Raw = raw
-			var decoded transform.Body
-			if len(raw) > 0 && sonic.Unmarshal(raw, &decoded) != nil {
+			decoded, err := decodeBody(raw)
+			if err != nil {
 				Deny(w, r, domain.Deny(http.StatusBadRequest, "request body is not a JSON object"))
 				return
 			}
@@ -450,7 +450,7 @@ func pickRequest(r *http.Request, state *State, model, session string) routing.R
 		Path:      r.URL.Path,
 		Dialect:   respond.Dialect(r.Context()),
 		// Off the client's own bytes: the decoded body is the transforms' to change.
-		Tools:     domain.SentTools(state.Body),
+		Tools:     func() []string { return domain.SentTools(state.Body) },
 		RequestID: state.RequestID,
 	}
 }
