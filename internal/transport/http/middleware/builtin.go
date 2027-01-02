@@ -450,7 +450,7 @@ func pickRequest(r *http.Request, state *State, model, session string) routing.R
 		Path:      r.URL.Path,
 		Dialect:   respond.Dialect(r.Context()),
 		// Off the client's own bytes: the decoded body is the transforms' to change.
-		Tools:     domain.SentTools(state.Body),
+		Tools:     func() []string { return domain.SentTools(state.Body) },
 		RequestID: state.RequestID,
 	}
 }
