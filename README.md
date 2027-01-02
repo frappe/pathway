@@ -210,7 +210,7 @@ The rule everywhere: **one owner per piece of state that can drift.**
 | identity, decision, usage line | inside that State | one request | whichever stage wrote it |
 | resolved tunables | `config.Live` | until SIGUSR1 | `built.reload` |
 | the middleware chain | `atomic.Pointer` in `Server` | until SIGUSR1 | `Server.SetChain` |
-| transport pool | `proxy.Proxy` | until a tunable changes | `Proxy.Reconfigure` |
+| transport pool | `proxy.Proxy` | until a tunable it is built with changes | `Proxy.Reconfigure` |
 | certificate | `certLoader` | until the file's mtime moves | the loader |
 | sticky, in-flight, health, usage | the box's Redis | minutes to a pull cycle | this box (or its store's gateways) |
 | keys, groups, routes | the box's Redis | until the next push | **the control plane** |
@@ -229,8 +229,9 @@ One goroutine per request, as net/http gives it. What is shared between them:
   or interrupts a request mid-chain.
 - **`transform.Chain`** — `RWMutex`, read per request and replaced in place, so the middleware's
   pointer to it stays valid across a reload.
-- **The transport pool** — `RWMutex` with double-checked insert; replaced wholesale on
-  `Reconfigure`, so in-flight requests finish on the transport they started with.
+- **The transport pool** — `RWMutex` with double-checked insert; replaced wholesale when
+  `Reconfigure` changes what a transport is built with, so in-flight requests finish on the
+  transport they started with.
 - **The drain flag** — `atomic.Bool`.
 - **Redis** — `go-redis` pools connections; every multi-key read is a pipeline or one script, and the
   usage write is a transaction so a drain never sees half a request. The same write stamps the
