@@ -60,7 +60,7 @@ type Store struct {
 	Adjusted map[string]bool
 
 	// Fail names the repositories that should error, by interface name ("routes", "inflight",
-	// "health", "sessions", "keys", "groups", "usage", "limits", "state", "providerkeys").
+	// "health", "keys", "groups", "usage", "limits", "state", "providerkeys").
 	Fail map[string]bool
 }
 
@@ -83,7 +83,7 @@ func New() *Store {
 func (s *Store) Repositories() repository.Store {
 	return repository.Store{
 		Keys: keys{s}, Groups: groups{s}, Routes: routes{s},
-		Sessions: sessions{s}, InFlight: inFlight{s}, Health: health{s},
+		InFlight: inFlight{s}, Health: health{s},
 		Usage: usage{s}, Limits: limits{s}, State: state{s}, ProviderKeys: providerKeys{s},
 		Ping: func(context.Context) error { return s.failed("ping") },
 		// Nothing here was ever written in an older shape, so it ships no patch.
@@ -369,18 +369,6 @@ func (r routes) DeleteModels(_ context.Context, models []string) error {
 	return nil
 }
 
-type sessions struct{ s *Store }
-
-func (s sessions) Pin(_ context.Context, session, engineURL string, _ time.Duration) error {
-	s.s.mu.Lock()
-	defer s.s.mu.Unlock()
-	if err := s.s.failed("sessions"); err != nil {
-		return err
-	}
-	s.s.Sticky[session] = engineURL
-	return nil
-}
-
 type inFlight struct{ s *Store }
 
 func (f inFlight) Counts(_ context.Context, engineURLs []string) ([]int, error) {
@@ -399,7 +387,7 @@ func (f inFlight) Counts(_ context.Context, engineURLs []string) ([]int, error) 
 func (f inFlight) PickState(_ context.Context, session string, engineURLs []string) (repository.PickState, error) {
 	f.s.mu.Lock()
 	defer f.s.mu.Unlock()
-	for _, name := range []string{"inflight", "health", "sessions"} {
+	for _, name := range []string{"inflight", "health"} {
 		if err := f.s.failed(name); err != nil {
 			return repository.PickState{}, err
 		}
@@ -413,7 +401,7 @@ func (f inFlight) PickState(_ context.Context, session string, engineURLs []stri
 	return state, nil
 }
 
-func (f inFlight) Claim(_ context.Context, engineURL, requestID string) error {
+func (f inFlight) Claim(_ context.Context, engineURL, requestID string, pin repository.Pin) error {
 	f.s.mu.Lock()
 	defer f.s.mu.Unlock()
 	if err := f.s.failed("inflight"); err != nil {
@@ -423,6 +411,9 @@ func (f inFlight) Claim(_ context.Context, engineURL, requestID string) error {
 		f.s.InFlight[engineURL] = map[string]bool{}
 	}
 	f.s.InFlight[engineURL][requestID] = true
+	if pin.Session != "" {
+		f.s.Sticky[pin.Session] = engineURL
+	}
 	return nil
 }
 

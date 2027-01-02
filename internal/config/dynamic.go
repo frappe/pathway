@@ -31,6 +31,10 @@ type Dynamic struct {
 	// capacity, before the 429. "0" refuses at once.
 	CapacityWait string `json:"capacity_wait"`
 
+	// RouteTableTTL is how long a model's route table is kept in the process once read, which is
+	// how late a push can reach a pick. "0" reads the store on every pick.
+	RouteTableTTL string `json:"route_table_ttl"`
+
 	MaxBodyBytes        int64  `json:"max_body_bytes"`
 	UpstreamReadTimeout string `json:"upstream_read_timeout"`
 	RealtimeMaxDuration string `json:"realtime_max_duration"`
@@ -89,6 +93,7 @@ type Resolved struct {
 
 	SyntheticSessionTTL time.Duration
 	CapacityWait        time.Duration
+	RouteTableTTL       time.Duration
 	MaxBodyBytes        int64
 	UpstreamReadTimeout time.Duration
 	RealtimeMaxDuration time.Duration
@@ -118,6 +123,7 @@ func Defaults() Resolved {
 		LogLevel:            slog.LevelInfo,
 		Transforms:          []string{"providerbody", "modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields"},
 		SyntheticSessionTTL: 0,
+		RouteTableTTL:       time.Second,
 		MaxBodyBytes:        32 << 20,
 		UpstreamReadTimeout: 600 * time.Second,
 		RealtimeMaxDuration: 4 * time.Hour,
@@ -159,6 +165,7 @@ func (d Dynamic) Resolve(base Resolved) (Resolved, error) {
 	}{
 		{"synthetic_session_ttl", d.SyntheticSessionTTL, &out.SyntheticSessionTTL},
 		{"capacity_wait", d.CapacityWait, &out.CapacityWait},
+		{"route_table_ttl", d.RouteTableTTL, &out.RouteTableTTL},
 		{"upstream_read_timeout", d.UpstreamReadTimeout, &out.UpstreamReadTimeout},
 		{"realtime_max_duration", d.RealtimeMaxDuration, &out.RealtimeMaxDuration},
 		{"realtime_bill_every", d.RealtimeBillEvery, &out.RealtimeBillEvery},

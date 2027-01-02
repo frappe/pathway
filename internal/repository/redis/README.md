@@ -17,7 +17,7 @@ are the interface — changing one means changing `agent_sync.py` and `usage_pul
 | `drain:unacked` | set of `<drain id>:<key prefix>:<YYYY-MM-DD>` | every counter set aside and not yet acked |
 | `adjust:<id>` | string, 7 days | `POST /grove-admin/spend-adjust` — ids already applied |
 | `accrued:<request id>` | string, 7 days | the accrue script — every request already landed, so one sent again lands nothing |
-| `sticky:<session>` | string, 30m | the gateway |
+| `sticky:<session>` | string, 30m | the gateway, in the transaction that claims the session's slot in `inflight:` |
 | `inflight:<engine>` | sorted set, member = request id; never a vendor's URL | the gateway |
 | `health:<target>` | counter, 60s | the gateway |
 | `pk:<key id>` | hash, until taken | the gateway — what each vendor credential answered; read and deleted by `GET /grove-admin/provider-keys` |

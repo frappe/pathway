@@ -23,12 +23,6 @@ const (
 	healthTTL = 60 * time.Second
 )
 
-type sessions struct{ rdb *redis.Client }
-
-func (s sessions) Pin(ctx context.Context, session, engineURL string, ttl time.Duration) error {
-	return s.rdb.Set(ctx, "sticky:"+session, engineURL, ttl).Err()
-}
-
 type inFlight struct{ rdb *redis.Client }
 
 func inflightKey(engineURL string) string { return "inflight:" + engineURL }
@@ -103,14 +97,17 @@ func (f inFlight) PickState(ctx context.Context, session string, engineURLs []st
 	return state, nil
 }
 
-func (f inFlight) Claim(ctx context.Context, engineURL, requestID string) error {
+func (f inFlight) Claim(ctx context.Context, engineURL, requestID string, pin repository.Pin) error {
 	key := inflightKey(engineURL)
-	// One round trip, not two: this sits on the request's critical path, unlike the release.
-	// Transactional so the claim and its expiry cannot land apart — a set that kept its members
-	// but lost its TTL would linger after the engine was retired.
+	// One round trip, the session's pin included: this sits on the request's critical path, unlike
+	// the release. Transactional so the claim and its expiry cannot land apart — a set that kept
+	// its members but lost its TTL would linger after the engine was retired.
 	_, err := f.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
 		p.ZAdd(ctx, key, redis.Z{Score: float64(time.Now().Unix()), Member: requestID})
 		p.Expire(ctx, key, 2*inflightWindow) // a retired engine's set disappears on its own
+		if pin.Session != "" {
+			p.Set(ctx, "sticky:"+pin.Session, engineURL, pin.TTL)
+		}
 		return nil
 	})
 	return err

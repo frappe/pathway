@@ -75,8 +75,7 @@ func (d Decision) HealthTarget() string {
 }
 
 type Service struct {
-	routes   repository.Routes
-	sessions repository.Sessions
+	tables   *tables
 	inFlight repository.InFlight
 	ping     func(context.Context) error
 	log      *slog.Logger
@@ -112,11 +111,15 @@ type Options struct {
 	// CapacityWait is how long a pick waits for a slot when every replica is full. Nil or 0 is a
 	// 429 at once.
 	CapacityWait func() time.Duration
+	// TableTTL is how long a model's route table is kept once read, which is how late a push can
+	// reach a pick. Nil or 0 reads the store on every pick.
+	TableTTL func() time.Duration
 }
 
 func New(store repository.Store, log *slog.Logger, opts Options) *Service {
 	return &Service{
-		routes: store.Routes, sessions: store.Sessions, inFlight: store.InFlight, ping: store.Ping,
+		tables:   &tables{routes: store.Routes, ttl: opts.TableTTL},
+		inFlight: store.InFlight, ping: store.Ping,
 		log:          log,
 		region:       opts.Region,
 		syntheticTTL: opts.SyntheticTTL,
@@ -144,7 +147,7 @@ func (s *Service) Pick(ctx context.Context, req Request) (Decision, error) {
 		req.RequestID = domain.NewRequestID()
 	}
 
-	table, err := s.routes.Get(ctx, req.Model)
+	table, err := s.tables.get(ctx, req.Model)
 	if err != nil {
 		s.log.Error("route store unreadable", "rid", req.RequestID, "model", req.Model, "err", err)
 		return Decision{}, domain.StoreError("model unavailable", err)

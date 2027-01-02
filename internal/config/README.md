@@ -34,6 +34,7 @@ Split by **lifetime**, and disjoint — nothing appears in both halves.
   "transforms": ["providerbody", "modelmap", "streamusage", "servicetier", "fallbackeffort", "vendorfields"],
   "synthetic_session_ttl": "0s",
   "capacity_wait": "0s",
+  "route_table_ttl": "1s",
   "max_body_bytes": 33554432,
   "upstream_read_timeout": "600s",
   "realtime_max_duration": "4h",
@@ -63,6 +64,11 @@ freeze the order against a newer binary.
 middleware name → one error line and the running configuration is kept, applied whole or not at all.
 Parsing is strict on purpose: a knob that silently became its default is a knob the operator
 believes they turned.
+
+`route_table_ttl` is how long a model's route table is kept in the process once read, so a pick
+does not read and decode it on every request. A push reaches a pick that late; `0s` reads the store
+every time. An older binary refuses a file carrying this key, so it is written only once this
+release is deployed.
 
 `upstream_read_timeout` bounds an upstream's silence, not a request's length: the wait for its
 headers, and every wait for more of its body after them. A model that thinks for ten minutes before

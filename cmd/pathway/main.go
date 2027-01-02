@@ -112,6 +112,7 @@ func run() error {
 			Region:       cfg.Region,
 			SyntheticTTL: func() time.Duration { return live.Get().SyntheticSessionTTL },
 			CapacityWait: func() time.Duration { return live.Get().CapacityWait },
+			TableTTL:     func() time.Duration { return live.Get().RouteTableTTL },
 		}),
 		Metering:       meter,
 		Catalog:        catalog.New(store.Routes),
