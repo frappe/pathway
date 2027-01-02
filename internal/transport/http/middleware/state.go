@@ -33,7 +33,8 @@ type State struct {
 	Body transform.Body
 	// Raw is the request body exactly as the client sent it, kept for the payload log — Body above
 	// is decoded and later mutated by transforms, so it cannot testify to what the customer wrote.
-	// Nil on the bodyless paths (upgrade, multipart).
+	// Never written to: Body's keys point into it (decodeBody). Nil on the bodyless paths (upgrade,
+	// multipart).
 	Raw []byte
 	// Form is what a multipart body said — the text fields, and a stand-in naming each file — for
 	// the payload log: the parts up to its model field, and the rest too on a vendor route, whose
